@@ -123,6 +123,8 @@ Reglas:
 - La categoría (sección del portal) sigue siendo un desplegable con las secciones
   existentes. Bandas y etiquetas se escriben a mano en dos campos de chips, sin catálogo
   que consultar.
+- Las cuatro categorías base (Noticias, Conciertos, Lanzamientos y Entrevistas) se siembran
+  con `V4__base_categories.sql`; producción no depende del seed de desarrollo.
 - Al guardar, cada nombre se resuelve contra la ficha existente (sin distinguir
   mayúsculas) o se crea una nueva con su slug. La banda escrita en el editor queda
   enlazada a `/bandas/{slug}`, que lista sus noticias publicadas.

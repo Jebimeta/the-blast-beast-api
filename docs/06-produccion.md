@@ -141,6 +141,23 @@ docker login ghcr.io          # solo si los paquetes son privados
 ./ops/deploy.sh latest latest
 ```
 
+## Datos iniciales
+
+Producción solo aplica `classpath:db/migration`; el seed `R__seed.sql` es exclusivo de los
+perfiles `dev` y `local`. Para que el editor pueda guardar artículos desde el primer
+arranque, la migración `V4__base_categories.sql` siembra las cuatro categorías base:
+
+| Slug | Nombre | Descripción |
+|---|---|---|
+| `noticias` | Noticias | El Rugido de la Escena. |
+| `conciertos` | Conciertos | Giras, festivales y fechas confirmadas. |
+| `lanzamientos` | Lanzamientos | Discos, singles y adelantos. |
+| `entrevistas` | Entrevistas | Conversaciones largas con quien hace la música. |
+
+La migración usa `insert ... on conflict (slug) do nothing`: si una categoría ya existe, no
+se sobrescribe. No hace falta crear categorías a mano ni llamar a la API antes del primer
+artículo. Las bandas y etiquetas se siguen creando desde cada noticia al guardarla.
+
 ## Secretos y configuración
 
 `.env.prod` se genera con `ops/generate-env.sh`, se crea con `umask 077` y permisos 600,
@@ -450,7 +467,7 @@ echo | openssl s_client -servername <dominio> -connect <dominio>:443 2>/dev/null
 - [ ] Paquetes de GHCR públicos o `docker login ghcr.io` en el servidor.
 - [ ] `.env.prod` generado con el dominio real y `BACKUP_AGE_RECIPIENT` configurado.
 - [ ] `SITE_BASE_URL` de GitHub Actions ajustado si el dominio no es `theblastbeast.com`.
-- [ ] Primer despliegue y verificación de TLS, sitemap, robots y feeds.
+- [ ] Primer despliegue y verificación de TLS, sitemap, robots, feeds y categorías base.
 - [ ] Backup real + restauración de prueba en el VPS.
 - [ ] Monitor externo y webhook de alertas.
 - [ ] Datos legales del titular en `LEGAL_DATA` y revisión de `/aviso-legal`.
