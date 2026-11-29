@@ -128,8 +128,8 @@ Reglas:
 - Al guardar, cada nombre se resuelve contra la ficha existente (sin distinguir
   mayúsculas) o se crea una nueva con su slug. La banda escrita en el editor queda
   enlazada a `/bandas/{slug}`, que lista sus noticias publicadas.
-- La sección «Noticias» filtra por la etiqueta `noticias`, no por la categoría: un
-  artículo de la categoría Noticias solo aparece allí si lleva además esa etiqueta.
+- Todas las secciones, incluida «Noticias», filtran por la categoría del artículo. La
+  etiqueta `noticias` ya no es necesaria para aparecer en esa sección.
 
 ## Markdown y saneado
 

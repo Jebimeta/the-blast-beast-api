@@ -133,14 +133,14 @@ Recursos XML públicos en la raíz del dominio, servidos por la API y publicados
 | GET | `/sitemap.xml` | URLs indexables con `lastmod` e imagen `hero` |
 | GET | `/robots.txt` | Rastrea el portal, bloquea `/admin` y `/api/` |
 | GET | `/feed.xml` | RSS 2.0 global, últimos 30 artículos |
-| GET | `/categorias/{slug}/feed.xml` | RSS 2.0 de una categoría; `noticias` usa su etiqueta |
+| GET | `/categorias/{slug}/feed.xml` | RSS 2.0 de una categoría |
 
 - El sitemap incluye portada, archivo, categorías, bandas y artículos `PUBLISHED`; las
   URLs son absolutas a partir de `SITE_BASE_URL`.
 - Los feeds llevan el HTML completo y saneado en `content:encoded`, autor, categoría y la
   variante `hero` en `media:content`.
-- La sección «Noticias» se nutre de la etiqueta `noticias`; su feed aplica el mismo filtro
-  para no divergir del listado público.
+- Todas las secciones, incluida «Noticias», filtran por la categoría del artículo; su feed
+  aplica el mismo criterio para no divergir del listado público.
 - Sitemap y feeds responden con `ETag` y `304 Not Modified`; `robots.txt` se genera con el
   origen público real.
 - Caddy enruta estas rutas a la API antes del catch-all del frontend.

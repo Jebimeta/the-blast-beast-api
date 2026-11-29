@@ -115,10 +115,10 @@ class FeedServiceTest {
     }
 
     @Test
-    @DisplayName("el feed de Noticias filtra por la etiqueta homónima")
+    @DisplayName("el feed de Noticias filtra por su categoría, como el resto")
     void generaFeedDeNoticias() {
         when(categoryRepository.findBySlug("noticias")).thenReturn(Optional.of(category));
-        when(articleRepository.findPageByTagSlugAndStatus(
+        when(articleRepository.findPageByCategorySlugAndStatus(
                 eq("noticias"), eq(ArticleStatus.PUBLISHED), any(Pageable.class)))
                 .thenReturn(List.of(article));
         when(mediaService.toSummaryMap(any())).thenReturn(Map.of());

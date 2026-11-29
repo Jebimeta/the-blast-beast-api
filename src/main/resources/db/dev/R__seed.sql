@@ -34,8 +34,7 @@ insert into tags (slug, name) values
     ('giras', 'Giras'),
     ('festivales', 'Festivales'),
     ('entrevistas', 'Entrevistas'),
-    ('documental', 'Documental'),
-    ('noticias', 'Noticias')
+    ('documental', 'Documental')
 on conflict (slug) do nothing;
 
 -- ---------------------------------------------------------------------
@@ -291,8 +290,7 @@ from (values
     ('resurrection-fest-2027-cartel', 'festivales'),
     ('opeth-entrevista-mikael-aekerfeldt', 'entrevistas'),
     ('sabaton-tres-fechas-espana', 'giras'),
-    ('iron-maiden-prepara-documental', 'documental'),
-    ('nightwish-anuncia-paron-indefinido', 'noticias')
+    ('iron-maiden-prepara-documental', 'documental')
 ) as v(article_slug, tag_slug)
 join articles a on a.slug = v.article_slug
 join tags t on t.slug = v.tag_slug
