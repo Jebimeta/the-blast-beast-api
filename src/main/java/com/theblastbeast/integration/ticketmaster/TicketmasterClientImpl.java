@@ -54,18 +54,26 @@ public class TicketmasterClientImpl implements TicketmasterClient {
             rateLimit();
             try {
                 TicketmasterEventsResponse response = restClient.get()
-                        .uri(uriBuilder -> uriBuilder.path("/events.json")
-                                .queryParam("apikey", properties.apiKey())
-                                .queryParam("countryCode", countryCode())
-                                .queryParam("segmentId", MUSIC_SEGMENT_ID)
-                                .queryParam("locale", locale())
-                                .queryParam("sort", "date,asc")
-                                .queryParam("size", pageSize(query.size()))
-                                .queryParam("page", Math.max(query.page(), 0))
-                                .queryParam("startDateTime", MadridTime.ticketmasterStart(query.from()))
-                                .queryParam("endDateTime",
-                                        MadridTime.ticketmasterEndExclusive(query.to()))
-                                .build())
+                        .uri(uriBuilder -> {
+                            var builder = uriBuilder.path("/events.json")
+                                    .queryParam("apikey", properties.apiKey())
+                                    .queryParam("countryCode", countryCode())
+                                    .queryParam("segmentId", MUSIC_SEGMENT_ID)
+                                    .queryParam("locale", locale())
+                                    .queryParam("sort", "date,asc")
+                                    .queryParam("size", pageSize(query.size()))
+                                    .queryParam("page", Math.max(query.page(), 0));
+                            var classifications = classificationNames();
+                            if (!classifications.isEmpty()) {
+                                builder.queryParam("classificationName", classifications.toArray());
+                            }
+                            return builder
+                                    .queryParam("startDateTime",
+                                            MadridTime.ticketmasterStart(query.from()))
+                                    .queryParam("endDateTime",
+                                            MadridTime.ticketmasterEndExclusive(query.to()))
+                                    .build();
+                        })
                         .retrieve()
                         .body(TicketmasterEventsResponse.class);
 
@@ -162,5 +170,15 @@ public class TicketmasterClientImpl implements TicketmasterClient {
 
     private String locale() {
         return StringUtils.hasText(properties.locale()) ? properties.locale() : "es";
+    }
+
+    private List<String> classificationNames() {
+        if (properties.classificationNames() == null) {
+            return List.of();
+        }
+        return properties.classificationNames().stream()
+                .filter(StringUtils::hasText)
+                .map(String::trim)
+                .toList();
     }
 }

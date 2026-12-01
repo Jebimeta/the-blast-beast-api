@@ -1,9 +1,13 @@
 package com.theblastbeast.mapper;
 
 import com.theblastbeast.domain.entity.Concert;
+import com.theblastbeast.domain.entity.ConcertSyncRun;
 import com.theblastbeast.domain.entity.Venue;
+import com.theblastbeast.domain.vo.AdminConcertStatus;
+import com.theblastbeast.domain.vo.AdminConcertSummary;
 import com.theblastbeast.domain.vo.ConcertDetail;
 import com.theblastbeast.domain.vo.ConcertSummary;
+import com.theblastbeast.domain.vo.ConcertSyncRunSummary;
 import com.theblastbeast.domain.vo.VenueDetail;
 import com.theblastbeast.domain.vo.VenueSummary;
 import com.theblastbeast.service.ConcertGenre;
@@ -30,6 +34,44 @@ public class ConcertMapper {
         detail.setImageAttribution(concert.getImageAttribution());
         detail.setSource(sourceLabel(concert.getSource()));
         return detail;
+    }
+
+    public AdminConcertSummary toAdminSummary(Concert concert) {
+        AdminConcertSummary summary = new AdminConcertSummary();
+        summary.setId(concert.getId());
+        summary.setSlug(concert.getSlug());
+        summary.setTitle(concert.getTitle());
+        summary.setStartAt(concert.getStartAt());
+        summary.setEndAt(concert.getEndAt());
+        summary.setTimeTba(concert.isTimeTba());
+        summary.setStatus(adminStatus(concert));
+        summary.setGenre(genreSlug(concert));
+        summary.setGenreLabel(genreLabel(concert));
+        summary.setSubgenre(concert.getSubgenre());
+        summary.setVenue(toVenueSummary(concert.getVenue()));
+        summary.setArtists(toArtists(concert));
+        summary.setFeatured(concert.isFeatured());
+        summary.setHidden(concert.isHidden());
+        summary.setSource(sourceLabel(concert.getSource()));
+        summary.setLastSeenAt(concert.getLastSeenAt());
+        summary.setUpdatedAt(concert.getUpdatedAt());
+        return summary;
+    }
+
+    public ConcertSyncRunSummary toSyncRunSummary(ConcertSyncRun run) {
+        ConcertSyncRunSummary summary = new ConcertSyncRunSummary();
+        summary.setId(run.getId());
+        summary.setStatus(run.getStatus() == null
+                ? ConcertSyncRunSummary.StatusEnum.RUNNING
+                : ConcertSyncRunSummary.StatusEnum.valueOf(run.getStatus().name()));
+        summary.setFetched(run.getFetched());
+        summary.setCreated(run.getCreated());
+        summary.setUpdated(run.getUpdated());
+        summary.setArchived(run.getArchived());
+        summary.setStartedAt(run.getStartedAt());
+        summary.setFinishedAt(run.getFinishedAt());
+        summary.setErrorMessage(run.getErrorMessage());
+        return summary;
     }
 
     public VenueSummary toVenueSummary(Venue venue) {
@@ -105,6 +147,12 @@ public class ConcertMapper {
             return com.theblastbeast.domain.vo.ConcertStatus.OFF_SALE;
         }
         return com.theblastbeast.domain.vo.ConcertStatus.valueOf(concert.getStatus().name());
+    }
+
+    private AdminConcertStatus adminStatus(Concert concert) {
+        return concert.getStatus() == null
+                ? AdminConcertStatus.OFF_SALE
+                : AdminConcertStatus.valueOf(concert.getStatus().name());
     }
 
     private String genreSlug(Concert concert) {

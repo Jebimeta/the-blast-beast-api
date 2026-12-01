@@ -413,6 +413,119 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
 
+  /api/v1/admin/concerts/sync-runs:
+    get:
+      tags:
+        - admin-concerts
+      operationId: listConcertSyncRuns
+      summary: Historial de sincronizaciones con Ticketmaster
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          description: Número máximo de ejecuciones (1-50)
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 10
+      responses:
+        '200':
+          description: Últimas sincronizaciones, de más reciente a más antigua
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ConcertSyncRunSummary'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/admin/concerts:
+    get:
+      tags:
+        - admin-concerts
+      operationId: listAdminConcerts
+      summary: Lista conciertos para curación editorial
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - name: size
+          in: query
+          description: Tamaño de página (máximo 100)
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: q
+          in: query
+          description: Texto libre sobre título, sala o ciudad
+          schema:
+            type: string
+        - name: hidden
+          in: query
+          description: Filtra por conciertos ocultos o visibles
+          schema:
+            type: boolean
+        - name: featured
+          in: query
+          description: Filtra por conciertos destacados
+          schema:
+            type: boolean
+        - name: includePast
+          in: query
+          description: Incluye conciertos anteriores a hoy
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: Página de conciertos para la redacción
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminConcertPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/admin/concerts/{id}:
+    patch:
+      tags:
+        - admin-concerts
+      operationId: curateConcert
+      summary: Oculta o destaca un concierto
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConcertCurationRequest'
+      responses:
+        '200':
+          description: Concierto actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminConcertSummary'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
   # -------------------------------------------------------------------
   # Autenticación
   # -------------------------------------------------------------------
@@ -2226,6 +2339,147 @@ components:
           type: string
           format: date-time
         message:
+          type: string
+
+    AdminConcertStatus:
+      type: string
+      enum:
+        - ON_SALE
+        - OFF_SALE
+        - POSTPONED
+        - RESCHEDULED
+        - CANCELLED
+        - ARCHIVED
+
+    AdminConcertSummary:
+      type: object
+      required:
+        - id
+        - slug
+        - title
+        - startAt
+        - status
+        - genre
+        - genreLabel
+        - venue
+        - artists
+        - featured
+        - hidden
+      properties:
+        id:
+          type: integer
+          format: int64
+        slug:
+          type: string
+        title:
+          type: string
+        startAt:
+          type: string
+          format: date-time
+        endAt:
+          type: string
+          format: date-time
+        timeTba:
+          type: boolean
+        status:
+          $ref: '#/components/schemas/AdminConcertStatus'
+        genre:
+          type: string
+        genreLabel:
+          type: string
+        subgenre:
+          type: string
+        venue:
+          $ref: '#/components/schemas/VenueSummary'
+        artists:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConcertArtist'
+        featured:
+          type: boolean
+        hidden:
+          type: boolean
+        source:
+          type: string
+        lastSeenAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    AdminConcertPage:
+      type: object
+      required:
+        - content
+        - page
+        - size
+        - totalElements
+        - totalPages
+        - first
+        - last
+      properties:
+        content:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminConcertSummary'
+        page:
+          type: integer
+        size:
+          type: integer
+        totalElements:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+        first:
+          type: boolean
+        last:
+          type: boolean
+
+    ConcertCurationRequest:
+      type: object
+      properties:
+        hidden:
+          type: boolean
+        featured:
+          type: boolean
+
+    ConcertSyncRunSummary:
+      type: object
+      required:
+        - id
+        - status
+        - fetched
+        - created
+        - updated
+        - archived
+        - startedAt
+      properties:
+        id:
+          type: integer
+          format: int64
+        status:
+          type: string
+          enum:
+            - RUNNING
+            - SUCCESS
+            - FAILED
+        fetched:
+          type: integer
+        created:
+          type: integer
+        updated:
+          type: integer
+        archived:
+          type: integer
+        startedAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
+        errorMessage:
           type: string
 
     ErrorResponse:

@@ -18,6 +18,7 @@ import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import lombok.RequiredArgsConstructor;
@@ -150,8 +151,28 @@ public class ConcertSyncService {
 
     private void addEvents(TicketmasterEventPage page, SyncAccumulator accumulator) {
         for (TicketmasterEvent event : page.events()) {
-            normalizer.normalize(event).ifPresent(accumulator::add);
+            var normalized = normalizer.normalize(event);
+            if (normalized.isEmpty()) {
+                continue;
+            }
+            NormalizedConcert concert = normalized.get();
+            if (!isAllowedGenre(concert)) {
+                log.trace("Evento descartado por género: {} ({})", concert.title(),
+                        concert.genreSlug());
+                continue;
+            }
+            accumulator.add(concert);
         }
+    }
+
+    private boolean isAllowedGenre(NormalizedConcert concert) {
+        List<String> allowed = properties.allowedGenres();
+        if (allowed == null || allowed.isEmpty()) {
+            return true;
+        }
+        String slug = concert.genreSlug();
+        return slug != null
+                && allowed.contains(slug.toLowerCase(Locale.ROOT));
     }
 
     private ConcertSyncResult skipped(String message) {

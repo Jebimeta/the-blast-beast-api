@@ -162,6 +162,32 @@ class ConcertSyncServiceTest {
     }
 
     @Test
+    @DisplayName("descarta eventos que no son metal ni hard rock")
+    void descartaGenerosFueraDeLaAgenda() {
+        stubRunRepository();
+        service = service(properties(true, "key", 1));
+        when(client.search(any())).thenReturn(new TicketmasterEventPage(
+                List.of(event("evt-metal"), event("evt-pop")), 0, 1, 2));
+        when(normalizer.normalize(any())).thenAnswer(invocation -> {
+            TicketmasterEvent event = invocation.getArgument(0);
+            String genre = "evt-metal".equals(event.id()) ? "metal" : "pop";
+            return Optional.of(normalized(event.id(), genre));
+        });
+        when(importService.importEvents(anyList(), any()))
+                .thenReturn(new ConcertImportService.ImportStats(1, 0));
+        when(importService.archiveNotSeen(any(), any(), any())).thenReturn(0);
+
+        ConcertSyncResult result = service.sync();
+
+        assertThat(result.getStatus()).isEqualTo(ConcertSyncResult.StatusEnum.SUCCESS);
+        assertThat(result.getFetched()).isEqualTo(1);
+        verify(importService).importEvents(
+                org.mockito.ArgumentMatchers.argThat(events -> events.size() == 1
+                        && "metal".equals(events.get(0).genreSlug())),
+                any());
+    }
+
+    @Test
     @DisplayName("una sincronización sin eventos termina correctamente")
     void sinEventos() {
         stubRunRepository();
@@ -189,6 +215,7 @@ class ConcertSyncServiceTest {
 
     private TicketmasterProperties properties(boolean enabled, String apiKey, int syncDays) {
         return new TicketmasterProperties(enabled, apiKey, "https://tm.test", "ES", "es",
+                List.of("Metal", "Hard Rock"), List.of("metal", "hard-rock"),
                 "0 0 */6 * * *", syncDays, 7, 200, 5, 3, Duration.ZERO);
     }
 
@@ -202,6 +229,10 @@ class ConcertSyncServiceTest {
     }
 
     private NormalizedConcert normalized(String externalId) {
+        return normalized(externalId, "metal");
+    }
+
+    private NormalizedConcert normalized(String externalId, String genreSlug) {
         return new NormalizedConcert(
                 externalId,
                 "Concierto " + externalId,
@@ -210,9 +241,9 @@ class ConcertSyncServiceTest {
                 null,
                 false,
                 ConcertStatus.ON_SALE,
-                "Metal",
-                "metal",
-                "Heavy Metal",
+                "metal".equals(genreSlug) ? "Metal" : "Pop",
+                genreSlug,
+                "metal".equals(genreSlug) ? "Heavy Metal" : null,
                 null,
                 null,
                 null,

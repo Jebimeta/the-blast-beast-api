@@ -119,6 +119,10 @@ blastbeast:
     base-url: ${TICKETMASTER_BASE_URL:https://app.ticketmaster.com/discovery/v2}
     country-code: ${TICKETMASTER_COUNTRY_CODE:ES}
     locale: ${TICKETMASTER_LOCALE:es}
+    # La agenda solo cubre metal y hard rock. La consulta usa classificationName
+    # y el sincronizador vuelve a comprobar el género normalizado antes de importar.
+    classification-names: ${TICKETMASTER_CLASSIFICATION_NAMES:Metal,Hard Rock}
+    allowed-genres: ${TICKETMASTER_ALLOWED_GENRES:metal,hard-rock}
     sync-cron: "${TICKETMASTER_SYNC_CRON:0 0 */6 * * *}"
     sync-days: ${TICKETMASTER_SYNC_DAYS:180}
     window-days: ${TICKETMASTER_WINDOW_DAYS:7}

@@ -12,6 +12,7 @@ import com.theblastbeast.properties.TicketmasterProperties;
 import com.theblastbeast.util.MadridTime;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -55,6 +56,7 @@ class TicketmasterClientImplTest {
                 .andExpect(queryParam("apikey", "test-key"))
                 .andExpect(queryParam("countryCode", "ES"))
                 .andExpect(queryParam("segmentId", "KZFzniwnSyZfZ7v7nJ"))
+                .andExpect(queryParam("classificationName", "Metal", "Hard%20Rock"))
                 .andExpect(queryParam("locale", "es"))
                 .andExpect(queryParam("sort", "date,asc"))
                 .andExpect(queryParam("size", "200"))
@@ -134,6 +136,7 @@ class TicketmasterClientImplTest {
 
     private TicketmasterProperties properties(String apiKey, int maxAttempts) {
         return new TicketmasterProperties(true, apiKey, BASE_URL, "ES", "es",
+                List.of("Metal", "Hard Rock"), List.of("metal", "hard-rock"),
                 "0 0 */6 * * *", 180, 7, 200, 5, maxAttempts, Duration.ZERO);
     }
 }

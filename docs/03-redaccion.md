@@ -177,6 +177,8 @@ Rutas bajo `/admin`, renderizadas en cliente (`RenderMode.Client`):
 | `/admin/articulos` | Listado con filtros por estado y texto, acciones de estado y borrado |
 | `/admin/articulos/nuevo` | Editor de artículo nuevo |
 | `/admin/articulos/:id` | Editor con vista previa, autoguardado, clasificación e historial |
+| `/admin/radar` | CRUD del radar de lanzamientos |
+| `/admin/agenda` | Sincronización con Ticketmaster, historial y curación de conciertos |
 | `/admin/contactos` | Contactos de prensa con búsqueda, filtro por categoría y descarga CSV/Excel |
 | `/admin/cuenta` | Cambio de contraseña del usuario autenticado |
 
@@ -216,12 +218,12 @@ el contenido de ejemplo de M1. Es repetible y no se carga en producción.
 
 ## Pruebas
 
-- Backend: 91 tests unitarios y 73 de integración con Testcontainers. La portada añade
+- Backend: 103 tests unitarios y 76 de integración con Testcontainers. La portada añade
   `AdminArticleCoverIT` (8 casos: subida, reemplazo, metadatos, borrado, limpieza con el
   artículo, publicación obligatoria, validación y autenticación); `AdminArticleIT` cubre
   además la creación manual de bandas y etiquetas y el enlace a la página de banda.
-- Frontend: 43 tests unitarios (páginas públicas y de redacción, incluida la vista de
-  contactos de prensa y el campo de chips `NameListInput`).
+- Frontend: 50 tests unitarios (páginas públicas y de redacción, incluida la vista de
+  contactos de prensa, la agenda editorial y el campo de chips `NameListInput`).
 - Verificación manual en navegador: login, restauración de sesión, guard, CRUD de
   artículos y clasificación manual, subida y reemplazo de portada con variantes, borrado
   conjunto, revisiones, 404/410 públicos y logout.

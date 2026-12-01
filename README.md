@@ -124,6 +124,37 @@ genera con artista, título y año; los enlaces de escucha deben empezar por `ht
 Los lanzamientos ocultos no aparecen en la API pública ni en el `.ics`. La sección pública
 del portal está oculta hasta su lanzamiento; la API y el CRUD editorial siguen operativos.
 
+## Agenda de conciertos
+
+La agenda pública (`/agenda`) cubre solo metal y hard rock. Ticketmaster es opcional: sin
+`TICKETMASTER_API_KEY` la API arranca igual, la sincronización se omite con estado `SKIPPED`
+y el perfil `dev` mantiene los conciertos de demostración.
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| GET | `/api/v1/concerts?genre=&city=&band=&from=&to=` | Agenda pública paginada |
+| GET | `/api/v1/concerts/facets` | Facetas de género, ciudad, banda y día |
+| POST | `/api/v1/admin/concerts/sync` | Sincronización manual con Ticketmaster |
+| GET | `/api/v1/admin/concerts/sync-runs?limit=` | Historial de sincronizaciones |
+| GET | `/api/v1/admin/concerts?q=&hidden=&featured=&includePast=` | Listado editorial |
+| PATCH | `/api/v1/admin/concerts/{id}` | Ocultar o destacar un concierto |
+
+- La consulta envía `classificationName=Metal` y `classificationName=Hard Rock`; además,
+  `ConcertSyncService` descarta en local cualquier evento cuyo género normalizado no esté en
+  `TICKETMASTER_ALLOWED_GENRES`.
+- El scheduler sincroniza cada 6 horas (`TICKETMASTER_SYNC_CRON`), en ventanas de 7 días y
+  con 180 días de horizonte. El cliente respeta el plan gratuito (5.000 llamadas/día, 5 req/s)
+  espaciando peticiones y reintentando errores transitorios.
+- `/admin/agenda` permite lanzar la sincronización, consultar el último resultado y el
+  historial, y ocultar o destacar conciertos. La agenda pública excluye ocultos, cancelados,
+  archivados y fechas pasadas.
+- La API pública no expone enlaces de compra, precios ni moneda. Si en el futuro se
+  monetiza la agenda, hay que revisar los términos de Ticketmaster y su programa de
+  afiliados antes de añadir enlaces.
+- Los eventos se refrescan cada 6 horas; los que dejan de aparecer en la ventana se archivan
+  y los pasados no se publican. Solo se almacenan datos del evento y la sala, no datos
+  personales de asistentes.
+
 ## SEO técnico y sindicación (M3)
 
 Recursos XML públicos en la raíz del dominio, servidos por la API y publicados por Caddy:
@@ -199,10 +230,10 @@ Flyway aplica las migraciones `V1`–`V3` en el primer arranque: 16 tablas de do
 ./mvnw verify
 ```
 
-**Tests unitarios** (Surefire, sin base de datos): 91 tests con JUnit 5, AssertJ y Mockito
+**Tests unitarios** (Surefire, sin base de datos): 103 tests con JUnit 5, AssertJ y Mockito
 sobre servicios, mappers y controladores.
 
-**Tests de integración** (Failsafe, PostgreSQL real): 69 tests en `src/test/java/com/theblastbeast/it`
+**Tests de integración** (Failsafe, PostgreSQL real): 76 tests en `src/test/java/com/theblastbeast/it`
 que arrancan un contenedor `postgres:17-alpine` con Testcontainers, aplican Flyway y prueban
 la API completa vía HTTP: lectura pública, autenticación y rotación de refrescos, cambio de
 contraseña y bloqueo por intentos, CRUD editorial con revisiones, taxonomía, medios con
@@ -244,6 +275,10 @@ nativa para generar las variantes WebP. En Alpine caerían a PNG. Los medios se 
 | `STORAGE_LOCAL_ROOT` | no | Directorio de medios (`./data/media` por defecto) |
 | `STORAGE_PUBLIC_BASE_URL` | sí | URL pública de medios (`https://dominio/media`) |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | no | Bootstrap del primer ADMIN si no hay usuarios |
+| `TICKETMASTER_ENABLED` | no | Activa la sincronización con Ticketmaster (`false`) |
+| `TICKETMASTER_API_KEY` | no | Clave gratuita; vacía = sincronización omitida |
+| `TICKETMASTER_CLASSIFICATION_NAMES` | no | Géneros de Ticketmaster (`Metal,Hard Rock`) |
+| `TICKETMASTER_ALLOWED_GENRES` | no | Slugs internos aceptados (`metal,hard-rock`) |
 | `AI_BASE_URL` | no | Endpoint compatible con OpenAI (`https://api.openai.com/v1`) |
 | `AI_API_KEY` | no | Clave del proveedor; vacía = plantilla local sin salir del servidor |
 | `AI_MODEL` | no | Modelo de chat (`gpt-4o-mini`) |

@@ -12,9 +12,9 @@ en CI, así que una regresión rompe el build.
 
 | Pieza | Herramienta | Criterio |
 |---|---|---|
-| Integración backend | Testcontainers + Failsafe | PostgreSQL 17 real, 73 tests |
+| Integración backend | Testcontainers + Failsafe | PostgreSQL 17 real, 76 tests |
 | Cobertura | JaCoCo | Líneas de `com.theblastbeast.service` ≥ 70 % |
-| E2E | Playwright | 31 tests sobre el stack completo |
+| E2E | Playwright | 32 tests sobre el stack completo |
 | Accesibilidad | `@axe-core/playwright` | WCAG 2.1 AA, 0 violaciones |
 | Rendimiento y SEO | Lighthouse CI | Móvil: 90 / 95 / 90 / 95 |
 
@@ -38,14 +38,14 @@ regression` y monitorización de producción. Eso pertenece a M5.
 - **Utilidades de siembra.** `seedUser`, `seedCategory`, `seedBand`, `seedTag`,
   `seedArticle`, `loginAsAdmin` y `refreshCookie` evitan repetir *setup* en cada test.
 
-Distribución de los 73 tests de integración:
+Distribución de los 76 tests de integración:
 
 | Clase | Tests | Qué cubre |
 |---|---|---|
 | `AuthIT` | 13 | Login, rotación de refresco, reuso, logout, cambio de contraseña y bloqueo por intentos |
 | `PublicApiIT` | 11 | Listado, destacados, detalle, categorías, bandas, búsqueda, 404/410 |
 | `AdminArticleIT` | 12 | CRUD, estados, revisiones, publicación, borrado y clasificación manual con enlace a la página de banda |
-| `ConcertIT` | 8 | Agenda pública, detalle, filtros, contrato sin precios y sincronización editorial |
+| `ConcertIT` | 11 | Agenda pública, detalle, filtros, contrato sin precios y administración de la agenda |
 | `AdminTaxonomyIT` | 6 | Categorías, bandas y etiquetas |
 | `AdminArticleCoverIT` | 8 | Subida multipart, variantes WebP, reemplazo, metadatos, borrado conjunto y publicación con portada |
 | `AdminPressContactsIT` | 1 | CSV de contactos autenticado y 401 sin sesión |
@@ -54,7 +54,7 @@ Distribución de los 73 tests de integración:
 | `SeoIT` | 4 | Sitemap, robots, feeds y cabeceras de caché |
 | `ConcertImportIT` | 1 | Importación de eventos de Ticketmaster |
 
-Los unitarios (91, Surefire) siguen cubriendo la lógica pura de servicios, mappers,
+Los unitarios (103, Surefire) siguen cubriendo la lógica pura de servicios, mappers,
 controladores y propiedades con Mockito. `mvn clean verify` encadena ambas fases: Surefire en `test`,
 Failsafe en `verify`.
 
@@ -90,7 +90,7 @@ permite apuntar a otro entorno.
 | Spec | Tests | Contenido |
 |---|---|---|
 | `e2e/public.spec.ts` | 13 | Portada, detalle, archivo, búsqueda, agenda, 404 real, estáticas, sitemap/robots/feed |
-| `e2e/admin.spec.ts` | 5 | Login obligatorio, ciclo crear→clasificar a mano→publicar→verificar→borrar, CRUD del radar, filtros y contactos de prensa |
+| `e2e/admin.spec.ts` | 6 | Login obligatorio, ciclo crear→clasificar a mano→publicar→verificar→borrar, CRUD del radar, filtros, contactos de prensa y agenda editorial |
 | `e2e/a11y.spec.ts` | 13 | axe sobre páginas públicas, login y panel autenticado (la biblioteca de medios ya no existe) |
 
 Detalles que hacen la suite fiable:

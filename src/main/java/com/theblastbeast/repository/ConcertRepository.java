@@ -46,6 +46,16 @@ public interface ConcertRepository extends JpaRepository<Concert, Long>,
     Optional<Concert> findBySlugWithDetails(@Param("slug") String slug);
 
     @Query("""
+            select distinct c
+            from Concert c
+            join fetch c.venue
+            left join fetch c.artists a
+            left join fetch a.band
+            where c.id = :id
+            """)
+    Optional<Concert> findByIdWithDetails(@Param("id") Long id);
+
+    @Query("""
             select c.genreSlug, c.genre, count(c)
             from Concert c
             where c.hidden = false
