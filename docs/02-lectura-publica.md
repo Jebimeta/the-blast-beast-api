@@ -175,8 +175,8 @@ Detalles de implementación:
   sobreviven a la recarga.
 - En Lanzamientos, el género es un `<select id="releases-genre">` con «Todos» (valor vacío)
   por defecto y los 16 géneros del catálogo declarado en `RELEASE_GENRES`; los chips se
-  reservan para el formato. Al cambiar el filtro se vuelve a la página 1, y el canonical y el
-  título SEO usan la etiqueta canónica (`releaseGenreLabel`).
+  reservan para el formato. Al cambiar el filtro se vuelve a la página 1; la descripción SEO
+  usa la etiqueta canónica (`releaseGenreLabel`) y el canonical conserva los filtros activos.
 - Las páginas fuera de rango muestran un estado propio con botón para volver a la primera
   página.
 

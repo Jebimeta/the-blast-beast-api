@@ -222,7 +222,7 @@ Verificación en Docker a través de Caddy (`http://localhost:8088`):
   origen público (el aviso legal sale con `noindex` mientras falten los datos del titular).
 - `/lanzamientos`: 200, `BreadcrumbList` Inicio → Lanzamientos + `ItemList` de la página,
   tabla completa y canonical con `genero`, `tipo` y `pagina` (1-based) solo cuando están
-  presentes. Con filtro de género, el título SEO usa la etiqueta canónica del catálogo.
+  presentes. Con filtro de género, la descripción SEO usa la etiqueta canónica del catálogo.
 - `/articulos` (Noticias): título «Todas las noticias — The Blast Beast», `BreadcrumbList`
   Inicio → Noticias y canonical `/articulos?page=N` (la página 0 omite `?page`).
 - `/agenda`: 200, `ItemList` con los conciertos de la página y `BreadcrumbList`; canonical
