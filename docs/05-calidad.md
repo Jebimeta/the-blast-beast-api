@@ -1,8 +1,10 @@
 # M4 — Calidad: integración real, e2e, accesibilidad y rendimiento
 
 > Estado: actualizado el 2026-12-18; tests unitarios, integración y e2e verificados tras la
-> reorganización del portal. Las mediciones de Lighthouse son anteriores a ese cambio y no
-> se han repetido. Este documento describe lo que hay construido, no lo que se planea.
+> reorganización del portal. La CI de la web volvió a ejecutar Lighthouse después del cambio
+> y superó los umbrales; las cifras detalladas de abajo son de la última ejecución local
+> anterior a la reorganización. Este documento describe lo que hay construido, no lo que se
+> planea.
 
 ## Alcance
 
@@ -155,9 +157,10 @@ Mediana de la última ejecución completa (medida antes de la reorganización de
 | `/articulos/metallica-anuncia-gira-europea-2027` | 0,96 | 1,00 | 1,00 | 1,00 |
 | `/sobre` | 0,96 | 1,00 | 1,00 | 1,00 |
 
-Las cifras son anteriores a la nueva tabla de Lanzamientos, a Noticias sin filtro por
-categoría y a la navegación estática; conviene repetir `npm run lighthouse` para
-actualizarlas.
+Las cifras son de la última ejecución local anterior a la nueva tabla de Lanzamientos, a
+Noticias sin filtro por categoría y a la navegación estática. La workflow Web reejecutó
+Lighthouse CI sobre el stack limpio tras la reorganización (2026-12-18) y superó todos los
+umbrales; cuando se repita en local, actualizar la tabla con las nuevas medianas.
 
 ### Lo que costó llegar ahí
 
