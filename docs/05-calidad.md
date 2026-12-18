@@ -93,7 +93,7 @@ permite apuntar a otro entorno.
 
 | Spec | Tests | Contenido |
 |---|---|---|
-| `e2e/public.spec.ts` | 14 | Portada y navegación estática, cinta, volver arriba, detalle, Noticias con todos los artículos publicados sin filtro por categoría, redirects heredados (`/categorias/*`, `/radar`), Lanzamientos (desplegable de género con «Todos» y 16 géneros, tabla, filtros, paginación, estados e ICS), búsqueda, agenda, 404 real, 404 con buscador/aleatorio, estáticas, sitemap/robots/feed global y `301` de feeds antiguos |
+| `e2e/public.spec.ts` | 14 | Portada y navegación estática, cinta, volver arriba, detalle, Noticias con todos los artículos publicados sin filtro por categoría, redirects heredados (`/categorias/*`, `/radar`), Lanzamientos (desplegable de género con «Todos» y 16 géneros, tabla con columna Tipo sin filtro de formato, paginación, estados e ICS), búsqueda, agenda, 404 real, 404 con buscador/aleatorio, estáticas, sitemap/robots/feed global y `301` de feeds antiguos |
 | `e2e/admin.spec.ts` | 6 | Login obligatorio, ciclo crear→clasificar a mano→publicar→verificar→borrar, CRUD del radar con selector de género y aparición en Lanzamientos, filtros, contactos de prensa y agenda editorial |
 | `e2e/a11y.spec.ts` | 12 | axe sobre 11 páginas públicas (incluidas Noticias y Lanzamientos), login y panel autenticado |
 

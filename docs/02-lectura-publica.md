@@ -87,7 +87,9 @@ título ascendentes. Acepta `genre`, `type` (`album`, `ep`, `single`, `live`, `c
 `page` 0-based y `size` (50 por defecto, máximo 100). Devuelve facetas globales de género y
 tipo calculadas sobre todos los visibles, más `totalElements`/`totalPages`. No tiene filtro
 mensual: la sección `/lanzamientos` muestra la tabla completa con un desplegable de género
-(«Todos» por defecto) y filtros por formato, con paginación propia de 20 en 20.
+(«Todos» por defecto), la columna «Tipo» visible y paginación propia de 20 en 20. La API
+mantiene `type` y las facetas de tipo para otros clientes, pero la web no ofrece filtro de
+formato.
 `GET /api/v1/releases/calendar.ics?months=6` genera el calendario iCalendar con los
 lanzamientos visibles dentro del horizonte indicado.
 
@@ -153,7 +155,7 @@ Ningún perfil de producción lo carga.
 |---|---|---|
 | `/` | `homeResolver` | destacados, últimas 6 |
 | `/articulos` | `articleListResolver` | todas las noticias publicadas, página de 9, orden fijo |
-| `/lanzamientos` | `releasesResolver` | tabla completa, desplegable de género `genero` («Todos» + 16 géneros), filtro `tipo`, `pagina` 1-based (20 por página) |
+| `/lanzamientos` | `releasesResolver` | tabla completa, desplegable de género `genero` («Todos» + 16 géneros), columna «Tipo», `pagina` 1-based (20 por página) |
 | `/articulos/:slug` | `articleDetailResolver` | detalle o `{ status: 404/410 }` |
 | `/bandas/:slug` | `bandResolver` | banda o `{ status: 404 }` |
 | `/agenda` | `agendaResolver` | agenda pública con filtros por género, ciudad, banda y fecha |
@@ -170,21 +172,22 @@ Detalles de implementación:
 - La navegación es estática (Inicio · Noticias · Lanzamientos · Agenda): no hay store de
   categorías ni carga inicial que dependa de la API.
 - `PAGE_SIZE = 9` en Noticias; Lanzamientos usa `RELEASES_PAGE_SIZE = 20`; la búsqueda usa 12.
-- En Lanzamientos, `genero`, `tipo` y `pagina` (1-based) viven en query params; en Noticias
-  el query param es `page` (0-based, se omite en la primera página). Son enlazables y
-  sobreviven a la recarga.
+- En Lanzamientos, `genero` y `pagina` (1-based) viven en query params; en Noticias el query
+  param es `page` (0-based, se omite en la primera página). Son enlazables y sobreviven a la
+  recarga. El parámetro heredado `tipo` se ignora en la web.
 - En Lanzamientos, el género es un `<select id="releases-genre">` con «Todos» (valor vacío)
-  por defecto y los 16 géneros del catálogo declarado en `RELEASE_GENRES`; los chips se
-  reservan para el formato. Al cambiar el filtro se vuelve a la página 1; la descripción SEO
-  usa la etiqueta canónica (`releaseGenreLabel`) y el canonical conserva los filtros activos.
+  por defecto y los 16 géneros del catálogo declarado en `RELEASE_GENRES`; no hay filtro de
+  formato: el tipo se muestra como etiqueta en la columna «Tipo» de la tabla. Al cambiar el
+  filtro se vuelve a la página 1; la descripción SEO usa la etiqueta canónica
+  (`releaseGenreLabel`) y el canonical conserva género y página.
 - Las páginas fuera de rango muestran un estado propio con botón para volver a la primera
   página.
 
 ## SEO y códigos de estado
 
 - `SeoService` centraliza title, description, canonical, OG, Twitter y JSON-LD. En Noticias
-  el canonical es `/articulos` (o `?page=N`); en Lanzamientos conserva `genero`, `tipo` y
-  `pagina`; ambos publican `BreadcrumbList`, y Lanzamientos añade `ItemList`.
+  el canonical es `/articulos` (o `?page=N`); en Lanzamientos conserva `genero` y `pagina`;
+  ambos publican `BreadcrumbList`, y Lanzamientos añade `ItemList`.
 - `noindex,follow` en búsqueda, agenda filtrada, 404 y 410; sin canonical en esas páginas.
 - `RESPONSE_INIT` fija el status HTTP real en SSR (`404`/`410`), no solo el contenido.
 - `SITE_BASE_URL` construye canonical y OG absolutos en SSR.
@@ -219,7 +222,7 @@ comprueban en el e2e.
   validaciones, incluido género inválido `GEN-001`).
 - `PingControllerTest`: 1 test.
 - Frontend: 18 archivos, 57 tests unitarios (Noticias, Lanzamientos con desplegable de
-  género, portada, agenda y resto de páginas y servicios).
+  género y tabla con tipo, portada, agenda y resto de páginas y servicios).
 
 Cubierto en M4: Testcontainers, e2e Playwright y auditoría a11y. Ver
 [`05-calidad.md`](./05-calidad.md).

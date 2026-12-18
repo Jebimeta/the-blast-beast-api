@@ -114,8 +114,7 @@ Los feeds por categoría desaparecieron de la API y de `FeedService`. Las URLs a
 
 - `<title>`, `description` y canonical. En Noticias (`/articulos`) el canonical conserva
   `?page=N` (la página 0 omite `?page`) para no colapsar páginas distintas. En Lanzamientos
-  (`/lanzamientos`) conserva `genero`, `tipo` y `pagina` (1-based) solo cuando están
-  presentes.
+  (`/lanzamientos`) conserva `genero` y `pagina` (1-based) solo cuando están presentes.
 - Open Graph (`og:site_name`, `og:locale`, `og:type`, `og:url`, `og:title`,
   `og:description`, `og:image`) y Twitter Card.
 - En artículos: `article:published_time`, `article:modified_time`, `article:section` y
@@ -203,9 +202,8 @@ Backend: **11 tests** específicos de M3 (5 de `SitemapServiceTest`, 1 de `FeedS
 Frontend: los 57 tests unitarios (18 ficheros) cubren las reglas de `SeoService` (canonical
 con `?page=N`, `noindex` sin canonical, JSON-LD de artículo, migas e `ItemList`), la
 resolución de Noticias sin filtro de categoría, Lanzamientos (utilidades y catálogo de 16
-géneros, resolver y página con desplegable de género, filtros, paginación y estados) y el
-enlace a `/feed.xml` en el pie. El build prerenderiza
-las cuatro rutas estáticas
+géneros, resolver y página con desplegable de género, columna de tipo, paginación y estados)
+y el enlace a `/feed.xml` en el pie. El build prerenderiza las cuatro rutas estáticas
 (`dist/the-blast-beast-web/browser/{sobre,contacto,privacidad,aviso-legal}/index.html`).
 
 Verificación en Docker a través de Caddy (`http://localhost:8088`):
@@ -221,8 +219,9 @@ Verificación en Docker a través de Caddy (`http://localhost:8088`):
 - `/sobre`, `/contacto`, `/privacidad` y `/aviso-legal`: 200 con canonical absoluto al
   origen público (el aviso legal sale con `noindex` mientras falten los datos del titular).
 - `/lanzamientos`: 200, `BreadcrumbList` Inicio → Lanzamientos + `ItemList` de la página,
-  tabla completa y canonical con `genero`, `tipo` y `pagina` (1-based) solo cuando están
-  presentes. Con filtro de género, la descripción SEO usa la etiqueta canónica del catálogo.
+  tabla completa con la columna «Tipo» y canonical con `genero` y `pagina` (1-based) solo
+  cuando están presentes. Con filtro de género, la descripción SEO usa la etiqueta canónica
+  del catálogo.
 - `/articulos` (Noticias): título «Todas las noticias — The Blast Beast», `BreadcrumbList`
   Inicio → Noticias y canonical `/articulos?page=N` (la página 0 omite `?page`).
 - `/agenda`: 200, `ItemList` con los conciertos de la página y `BreadcrumbList`; canonical

@@ -278,7 +278,7 @@ web/src/app/
 │   ├── articles/     # tarjeta, Noticias, detalle, resolvers
 │   ├── bands/        # ficha de banda + resolver
 │   ├── home/         # portada + resolver
-│   ├── releases/     # Lanzamientos: tabla, filtros, paginación y resolver
+│   ├── releases/     # Lanzamientos: tabla, filtro de género, paginación y resolver
 │   ├── search/       # búsqueda + resolver
 │   ├── static/       # sobre, contacto, privacidad y aviso legal (prerender)
 │   └── not-found/
@@ -310,7 +310,7 @@ web/src/app/
 - `SeoService` aplica por ruta: `<title>`, `description`, `canonical`, Open Graph, Twitter Card
   y JSON-LD (`WebSite`/`SearchAction`, `NewsArticle`, `ItemList`, `BreadcrumbList`). El
   canonical de Noticias conserva `?page=N` (la página 0 lo omite) y el de Lanzamientos
-  conserva `genero`, `tipo` y `pagina` (1-based) cuando están presentes.
+  conserva `genero` y `pagina` (1-based) cuando están presentes.
 - Búsqueda, agenda filtrada, 404 y 410 llevan `noindex,follow` y no publican canonical.
 - La API genera `/sitemap.xml`, `/robots.txt` y el único RSS global `/feed.xml`; Caddy los
   publica en la raíz del dominio y responde `301` de `/categorias/*/feed.xml` a `/feed.xml`.

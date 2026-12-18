@@ -124,7 +124,7 @@ genera con artista, título y año; los enlaces de escucha deben empezar por `ht
 Los lanzamientos ocultos no aparecen en la API pública ni en el `.ics`. La API pública
 devuelve todos los visibles ordenados por fecha y título (ampliable por `genre`, `type`,
 `page` 0-based y `size`, 50 por defecto y máximo 100); la web los publica en la tabla completa
-de `/lanzamientos` con desplegable de género, filtros de formato y paginación, y `/radar`
+de `/lanzamientos` con desplegable de género, columna de formato en la tabla y paginación, y `/radar`
 redirige allí.
 
 El género pertenece a un catálogo cerrado de **16 géneros** (`ReleaseGenre`): Heavy Metal,
@@ -136,8 +136,8 @@ heredados `progressive-metal`, `symphonic-metal` y `progressive-death-metal`; la
 devuelven siempre el slug y la etiqueta canónicos. El panel `/admin/radar` usa un desplegable
 con «Sin género» y los 16 géneros; al crear o editar, la API valida que el género exista en
 el catálogo (`400 GEN-001` si no) y guarda etiqueta y slug canónicos. La web pública
-`/lanzamientos` ofrece un desplegable con «Todos» por defecto y los 16 géneros, mantiene los
-chips de formato y pagina de 20 en 20.
+`/lanzamientos` ofrece un desplegable con «Todos» por defecto y los 16 géneros, muestra el
+formato en la columna «Tipo» de la tabla (sin filtro por formato) y pagina de 20 en 20.
 
 ## Agenda de conciertos
 

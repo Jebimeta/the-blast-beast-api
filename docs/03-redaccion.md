@@ -204,7 +204,7 @@ Detalles:
 - `/admin/radar` permite el CRUD completo de lanzamientos con un desplegable de género («Sin
   género» o uno de los 16 géneros del catálogo); al editar se normaliza a la etiqueta canónica.
   Los cambios se reflejan en la tabla pública `/lanzamientos`, que tiene su propio desplegable
-  de género («Todos» + 16 géneros).
+  de género («Todos» + 16 géneros) y muestra el formato en la columna «Tipo».
 - El historial permite restaurar cualquier versión anterior.
 
 ## Contactos de prensa e imagen
