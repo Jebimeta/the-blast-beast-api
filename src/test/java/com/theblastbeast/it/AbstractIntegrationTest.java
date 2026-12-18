@@ -24,6 +24,7 @@ import com.theblastbeast.repository.TagRepository;
 import com.theblastbeast.repository.UserRepository;
 import com.theblastbeast.repository.VenueRepository;
 import com.theblastbeast.security.LoginRateLimiter;
+import com.theblastbeast.service.ReleaseGenre;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
@@ -186,8 +187,11 @@ public abstract class AbstractIntegrationTest {
         release.setBand(band);
         release.setKind(kind);
         release.setReleaseDate(releaseDate);
-        release.setGenre(genre);
-        release.setGenreSlug(genre == null ? null : genre.toLowerCase().replace(' ', '-'));
+        ReleaseGenre catalogGenre = ReleaseGenre.fromValue(genre);
+        release.setGenre(catalogGenre != null ? catalogGenre.label() : genre);
+        release.setGenreSlug(catalogGenre != null
+                ? catalogGenre.slug()
+                : genre == null ? null : genre.toLowerCase().replace(' ', '-'));
         release.setLabel("Sello de prueba");
         release.setFeatured(false);
         release.setHidden(false);

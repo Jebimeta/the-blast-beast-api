@@ -86,9 +86,39 @@ Listado público completo de lanzamientos visibles (`hidden = false`), ordenado 
 título ascendentes. Acepta `genre`, `type` (`album`, `ep`, `single`, `live`, `compilation`),
 `page` 0-based y `size` (50 por defecto, máximo 100). Devuelve facetas globales de género y
 tipo calculadas sobre todos los visibles, más `totalElements`/`totalPages`. No tiene filtro
-mensual: la sección `/lanzamientos` muestra la tabla completa con filtros y paginación propia
-de 20 en 20. `GET /api/v1/releases/calendar.ics?months=6` genera el calendario iCalendar con
-los lanzamientos visibles dentro del horizonte indicado.
+mensual: la sección `/lanzamientos` muestra la tabla completa con un desplegable de género
+(«Todos» por defecto) y filtros por formato, con paginación propia de 20 en 20.
+`GET /api/v1/releases/calendar.ics?months=6` genera el calendario iCalendar con los
+lanzamientos visibles dentro del horizonte indicado.
+
+El filtro `genre` y las facetas usan un catálogo cerrado de **16 géneros** (`ReleaseGenre`):
+
+| Slug | Etiqueta |
+|---|---|
+| `heavy-metal` | Heavy Metal |
+| `hard-rock` | Hard Rock |
+| `power-metal` | Power Metal |
+| `metal-progresivo` | Metal Progresivo |
+| `metal-sinfonico` | Metal Sinfónico |
+| `thrash-metal` | Thrash Metal |
+| `death-metal` | Death Metal |
+| `black-metal` | Black Metal |
+| `doom-metal` | Doom Metal |
+| `groove-metal` | Groove Metal |
+| `nu-metal` | Nu Metal |
+| `metalcore` | MetalCore |
+| `metal-industrial` | Metal Industrial |
+| `folk-metal` | Folk Metal |
+| `metal-gotico` | Metal Gótico |
+| `grindcore` | GrindCore |
+
+`genre` acepta el slug o la etiqueta, sin distinguir mayúsculas ni acentos. Se mantienen como
+alias los slugs heredados `progressive-metal` → `metal-progresivo`, `symphonic-metal` →
+`metal-sinfonico` y `progressive-death-metal` → `death-metal`. Las facetas devuelven siempre
+el slug como `value` y la etiqueta canónica como `label`. El alta y la edición editorial
+(`/api/v1/admin/releases`) exigen un género del catálogo o vacío; cualquier otro valor
+responde `400 GEN-001`. La migración `V5__normalize_release_genres.sql` normaliza los datos
+existentes de forma idempotente.
 
 ### `GET /api/v1/bands/{slug}`
 
@@ -110,7 +140,9 @@ categoría, etiqueta y banda también aplican.
 - 8 noticias publicadas con cuerpo HTML, bandas y etiquetas.
 - 1 borrador y 1 archivada para probar 404 y 410.
 - 6 bandas (Metallica, Judas Priest, Opeth, Gojira, Sabaton, Nightwish) con enlaces.
-- 7 lanzamientos visibles y 6 conciertos demo de la agenda.
+- 7 lanzamientos visibles con géneros del catálogo (`Thrash Metal`, `Metal Progresivo`,
+  `Death Metal`, `Heavy Metal` ×2, `Power Metal` y `Metal Sinfónico`) y 6 conciertos demo de
+  la agenda.
 
 Es un script repetible (`R__`): se reejecuta cuando cambia y deja la base en el mismo estado.
 Ningún perfil de producción lo carga.
@@ -121,7 +153,7 @@ Ningún perfil de producción lo carga.
 |---|---|---|
 | `/` | `homeResolver` | destacados, últimas 6 |
 | `/articulos` | `articleListResolver` | todas las noticias publicadas, página de 9, orden fijo |
-| `/lanzamientos` | `releasesResolver` | tabla completa, filtros `genero`/`tipo`, `pagina` 1-based (20 por página) |
+| `/lanzamientos` | `releasesResolver` | tabla completa, desplegable de género `genero` («Todos» + 16 géneros), filtro `tipo`, `pagina` 1-based (20 por página) |
 | `/articulos/:slug` | `articleDetailResolver` | detalle o `{ status: 404/410 }` |
 | `/bandas/:slug` | `bandResolver` | banda o `{ status: 404 }` |
 | `/agenda` | `agendaResolver` | agenda pública con filtros por género, ciudad, banda y fecha |
@@ -141,6 +173,10 @@ Detalles de implementación:
 - En Lanzamientos, `genero`, `tipo` y `pagina` (1-based) viven en query params; en Noticias
   el query param es `page` (0-based, se omite en la primera página). Son enlazables y
   sobreviven a la recarga.
+- En Lanzamientos, el género es un `<select id="releases-genre">` con «Todos» (valor vacío)
+  por defecto y los 16 géneros del catálogo declarado en `RELEASE_GENRES`; los chips se
+  reservan para el formato. Al cambiar el filtro se vuelve a la página 1, y el canonical y el
+  título SEO usan la etiqueta canónica (`releaseGenreLabel`).
 - Las páginas fuera de rango muestran un estado propio con botón para volver a la primera
   página.
 
@@ -178,11 +214,12 @@ comprueban en el e2e.
 
 - `ArticleServiceTest`: 11 tests (paginación, defaults, destacados, detalle, 404/410,
   búsqueda y validación).
-- `ReleaseIT`: 5 tests de integración (listado público con facetas, paginación completa,
-  calendario ICS, CRUD editorial y validaciones).
+- `ReleaseIT`: 5 tests de integración (listado público con facetas canónicas, filtro por
+  slug, etiqueta y alias heredados, paginación completa, calendario ICS, CRUD editorial y
+  validaciones, incluido género inválido `GEN-001`).
 - `PingControllerTest`: 1 test.
-- Frontend: 18 archivos, 56 tests unitarios (Noticias, Lanzamientos, portada, agenda y
-  resto de páginas y servicios).
+- Frontend: 18 archivos, 57 tests unitarios (Noticias, Lanzamientos con desplegable de
+  género, portada, agenda y resto de páginas y servicios).
 
 Cubierto en M4: Testcontainers, e2e Playwright y auditoría a11y. Ver
 [`05-calidad.md`](./05-calidad.md).

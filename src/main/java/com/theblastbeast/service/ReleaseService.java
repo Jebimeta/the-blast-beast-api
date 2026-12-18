@@ -65,7 +65,9 @@ public class ReleaseService {
         int safeSize = size == null
                 ? DEFAULT_PAGE_SIZE
                 : Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
-        String genreSlug = StringUtils.hasText(genre) ? slugService.slugify(genre) : null;
+        String genreSlug = StringUtils.hasText(genre)
+                ? resolveGenreSlug(genre)
+                : null;
         ReleaseKind kind = type == null ? null : ReleaseKind.valueOf(type.name());
 
         Specification<Release> specification = (root, query, builder) -> {
@@ -151,18 +153,27 @@ public class ReleaseService {
         return ics.toString();
     }
 
+    private String resolveGenreSlug(String genre) {
+        String catalogSlug = ReleaseGenre.slugFor(genre);
+        return catalogSlug != null ? catalogSlug : slugService.slugify(genre);
+    }
+
     private List<ReleaseFacet> genreFacets(List<Release> releases) {
         Map<String, ReleaseFacet> facets = new LinkedHashMap<>();
         for (Release release : releases) {
             if (!StringUtils.hasText(release.getGenreSlug())) {
                 continue;
             }
-            ReleaseFacet facet = facets.computeIfAbsent(release.getGenreSlug(), slug -> {
+            String slug = release.getGenreSlug();
+            ReleaseFacet facet = facets.computeIfAbsent(slug, key -> {
                 ReleaseFacet created = new ReleaseFacet();
-                created.setValue(slug);
-                created.setLabel(StringUtils.hasText(release.getGenre())
-                        ? release.getGenre()
-                        : slug);
+                created.setValue(key);
+                String catalogLabel = ReleaseGenre.labelForSlug(key);
+                created.setLabel(catalogLabel != null
+                        ? catalogLabel
+                        : StringUtils.hasText(release.getGenre())
+                                ? release.getGenre()
+                                : key);
                 created.setCount(0L);
                 return created;
             });

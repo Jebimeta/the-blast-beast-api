@@ -126,6 +126,9 @@ Reglas:
   catálogo que consultar.
 - Las cuatro categorías base (Noticias, Conciertos, Lanzamientos y Entrevistas) se siembran
   con `V4__base_categories.sql`; producción no depende del seed de desarrollo.
+- El radar editorial (`/admin/radar`) usa un desplegable de género con «Sin género» y los 16
+  géneros del catálogo (`ReleaseGenre`); la API rechaza con `400 GEN-001` cualquier otro valor
+  y guarda la etiqueta y el slug canónicos.
 - Al guardar, cada nombre se resuelve contra la ficha existente (sin distinguir
   mayúsculas) o se crea una nueva con su slug. La banda escrita en el editor queda
   enlazada a `/bandas/{slug}`, que lista sus noticias publicadas.
@@ -198,6 +201,10 @@ Detalles:
   o al salir del campo, se pegan varios separados por comas y se quitan con su botón o
   Backspace. Admite hasta 20 bandas y 20 etiquetas; las fichas se crean al guardar la
   noticia, sin una sección de taxonomía aparte.
+- `/admin/radar` permite el CRUD completo de lanzamientos con un desplegable de género («Sin
+  género» o uno de los 16 géneros del catálogo); al editar se normaliza a la etiqueta canónica.
+  Los cambios se reflejan en la tabla pública `/lanzamientos`, que tiene su propio desplegable
+  de género («Todos» + 16 géneros).
 - El historial permite restaurar cualquier versión anterior.
 
 ## Contactos de prensa e imagen
@@ -221,12 +228,13 @@ el contenido de ejemplo de M1. Es repetible y no se carga en producción.
 
 ## Pruebas
 
-- Backend: 90 tests unitarios y 75 de integración con Testcontainers. La portada añade
+- Backend: 93 tests unitarios y 75 de integración con Testcontainers. La portada añade
   `AdminArticleCoverIT` (8 casos: subida, reemplazo, metadatos, borrado, limpieza con el
   artículo, publicación obligatoria, validación y autenticación); `AdminArticleIT` cubre
   además la creación manual de bandas y etiquetas y el enlace a la página de banda.
-- Frontend: 56 tests unitarios (18 ficheros; incluye páginas públicas, Lanzamientos,
-  redacción, contactos de prensa, agenda editorial y el campo de chips `NameListInput`).
+- Frontend: 57 tests unitarios (18 ficheros; incluye páginas públicas, Lanzamientos con su
+  desplegable de género, redacción, contactos de prensa, agenda editorial y el campo de chips
+  `NameListInput`).
 - Verificación manual en navegador: login, restauración de sesión, guard, CRUD de
   artículos y clasificación manual, subida y reemplazo de portada con variantes, borrado
   conjunto, revisiones, 404/410 públicos y logout.

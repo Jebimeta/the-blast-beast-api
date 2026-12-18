@@ -73,9 +73,19 @@ public class AdminReleaseService {
         release.setBand(findBand(request.getBandId()));
         release.setKind(ReleaseKind.valueOf(request.getType().name()));
         release.setReleaseDate(request.getReleaseDate());
-        String genre = trimToNull(request.getGenre());
-        release.setGenre(genre);
-        release.setGenreSlug(genre == null ? null : slugService.slugify(genre));
+        String rawGenre = trimToNull(request.getGenre());
+        if (rawGenre == null) {
+            release.setGenre(null);
+            release.setGenreSlug(null);
+        } else {
+            ReleaseGenre genre = ReleaseGenre.fromValue(rawGenre);
+            if (genre == null) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                        "Género no válido. Elige uno de los géneros del catálogo del radar.");
+            }
+            release.setGenre(genre.label());
+            release.setGenreSlug(genre.slug());
+        }
         release.setLabel(trimToNull(request.getLabel()));
         release.setListenUrl(listenUrl(request.getListenUrl()));
         release.setNotes(trimToNull(request.getNotes()));

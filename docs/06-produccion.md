@@ -160,6 +160,12 @@ La migración usa `insert ... on conflict (slug) do nothing`: si una categoría 
 se sobrescribe. No hace falta crear categorías a mano ni llamar a la API antes del primer
 artículo. Las bandas y etiquetas se siguen creando desde cada noticia al guardarla.
 
+Además, `V5__normalize_release_genres.sql` normaliza de forma idempotente los géneros
+heredados de los lanzamientos existentes (incluidos `progressive-metal`, `symphonic-metal`
+y `progressive-death-metal`) a las 16 etiquetas y slugs canónicos del radar. En una base
+nueva sin lanzamientos no modifica filas; el género editorial se valida contra el mismo
+catálogo al crear o editar desde `/admin/radar`.
+
 ## Secretos y configuración
 
 `.env.prod` se genera con `ops/generate-env.sh`, se crea con `umask 077` y permisos 600,

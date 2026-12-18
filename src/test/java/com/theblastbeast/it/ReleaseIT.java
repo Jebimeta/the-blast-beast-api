@@ -40,17 +40,17 @@ class ReleaseIT extends AbstractIntegrationTest {
         LocalDate first = currentMonth.atDay(5);
 
         seedRelease("metallica-forge", "The Forge of Fury", "Metallica", metallica,
-                ReleaseKind.ALBUM, first, "Thrash metal");
+                ReleaseKind.ALBUM, first, "Thrash Metal");
         seedRelease("gojira-silent-tide", "The Silent Tide", "Gojira", null,
-                ReleaseKind.SINGLE, first.plusDays(2), "Progressive metal");
+                ReleaseKind.SINGLE, first.plusDays(2), "Metal Progresivo");
 
         Release hidden = seedRelease("opeth-secreto", "Disco secreto", "Opeth", null,
-                ReleaseKind.ALBUM, first.plusDays(4), "Progressive metal");
+                ReleaseKind.ALBUM, first.plusDays(4), "Metal Progresivo");
         hidden.setHidden(true);
         releaseRepository.saveAndFlush(hidden);
 
         seedRelease("judas-shield", "Shield of the North", "Judas Priest", null,
-                ReleaseKind.ALBUM, currentMonth.plusMonths(1).atDay(3), "Heavy metal");
+                ReleaseKind.ALBUM, currentMonth.plusMonths(1).atDay(3), "Heavy Metal");
     }
 
     @Test
@@ -62,7 +62,11 @@ class ReleaseIT extends AbstractIntegrationTest {
         assertThat(page.getContent()).extracting("slug")
                 .containsExactly("metallica-forge", "gojira-silent-tide", "judas-shield");
         assertThat(page.getGenres()).extracting(ReleaseFacet::getValue)
-                .containsExactlyInAnyOrder("thrash-metal", "progressive-metal", "heavy-metal");
+                .containsExactlyInAnyOrder("thrash-metal", "metal-progresivo", "heavy-metal");
+        assertThat(page.getGenres()).filteredOn(facet -> "metal-progresivo".equals(facet.getValue()))
+                .singleElement()
+                .extracting(ReleaseFacet::getLabel)
+                .isEqualTo("Metal Progresivo");
         assertThat(page.getTypes()).extracting(ReleaseFacet::getValue)
                 .containsExactlyInAnyOrder("album", "single");
 
@@ -70,11 +74,23 @@ class ReleaseIT extends AbstractIntegrationTest {
         assertThat(filtered.getTotalElements()).isEqualTo(1);
         assertThat(filtered.getContent().get(0).getTitle()).isEqualTo("The Forge of Fury");
         assertThat(filtered.getContent().get(0).getType()).isEqualTo(ReleaseType.ALBUM);
+        assertThat(filtered.getContent().get(0).getGenre()).isEqualTo("Thrash Metal");
         assertThat(filtered.getContent().get(0).getBand().getSlug()).isEqualTo("metallica");
         assertThat(filtered.getGenres()).extracting(ReleaseFacet::getValue)
-                .containsExactlyInAnyOrder("thrash-metal", "progressive-metal", "heavy-metal");
+                .containsExactlyInAnyOrder("thrash-metal", "metal-progresivo", "heavy-metal");
         assertThat(filtered.getTypes()).extracting(ReleaseFacet::getValue)
                 .containsExactlyInAnyOrder("album", "single");
+
+        ReleasePage byLabel = rest.getForEntity(
+                java.net.URI.create(rest.getRootUri()
+                        + "/api/v1/releases?genre=Metal%20Progresivo"),
+                ReleasePage.class).getBody();
+        assertThat(byLabel).isNotNull();
+        assertThat(byLabel.getContent()).extracting("slug")
+                .containsExactly("gojira-silent-tide");
+        ReleasePage legacySlug = list("/api/v1/releases?genre=progressive-metal");
+        assertThat(legacySlug.getContent()).extracting("slug")
+                .containsExactly("gojira-silent-tide");
     }
 
     @Test
@@ -128,12 +144,13 @@ class ReleaseIT extends AbstractIntegrationTest {
                 "bandId", metallica.getId(),
                 "type", "compilation",
                 "releaseDate", currentMonth.atDay(20).toString(),
-                "genre", "Symphonic metal",
+                "genre", "Metal Sinfónico",
                 "label", "Nuclear Blast",
                 "featured", true));
         assertThat(created.getSlug()).isEqualTo("nightwish-decades-of-silence-"
                 + currentMonth.getYear());
         assertThat(created.getType()).isEqualTo(ReleaseType.COMPILATION);
+        assertThat(created.getGenre()).isEqualTo("Metal Sinfónico");
         assertThat(created.getBandId()).isEqualTo(metallica.getId());
         assertThat(created.getFeatured()).isTrue();
 
@@ -202,6 +219,20 @@ class ReleaseIT extends AbstractIntegrationTest {
                 ProblemDetail.class);
         assertThat(missingRelease.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
         assertThat(missingRelease.getBody().getProperties()).containsEntry("code", "REL-001");
+
+        ResponseEntity<ProblemDetail> invalidGenre = rest.exchange(
+                "/api/v1/admin/releases",
+                HttpMethod.POST,
+                new HttpEntity<>(Map.of(
+                        "title", "Género inválido",
+                        "artistName", "Nadie",
+                        "type", "album",
+                        "releaseDate", currentMonth.atDay(10).toString(),
+                        "genre", "Reguetón"),
+                        jsonHeaders(token)),
+                ProblemDetail.class);
+        assertThat(invalidGenre.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(invalidGenre.getBody().getProperties()).containsEntry("code", "GEN-001");
     }
 
     private ReleasePage list(String url) {

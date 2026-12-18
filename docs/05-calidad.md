@@ -1,10 +1,10 @@
 # M4 — Calidad: integración real, e2e, accesibilidad y rendimiento
 
 > Estado: actualizado el 2026-12-18; tests unitarios, integración y e2e verificados tras la
-> reorganización del portal. La CI de la web volvió a ejecutar Lighthouse después del cambio
-> y superó los umbrales; las cifras detalladas de abajo son de la última ejecución local
-> anterior a la reorganización. Este documento describe lo que hay construido, no lo que se
-> planea.
+> reorganización del portal y el desplegable de géneros de Lanzamientos. La CI de la web
+> volvió a ejecutar Lighthouse después del cambio y superó los umbrales; las cifras detalladas
+> de abajo son de la última ejecución local anterior a la reorganización. Este documento
+> describe lo que hay construido, no lo que se planea.
 
 ## Alcance
 
@@ -52,13 +52,14 @@ Distribución de los 75 tests de integración:
 | `AdminTaxonomyIT` | 6 | Categorías, bandas y etiquetas |
 | `AdminArticleCoverIT` | 8 | Subida multipart, variantes WebP, reemplazo, metadatos, borrado conjunto y publicación con portada |
 | `AdminPressContactsIT` | 1 | CSV de contactos autenticado y 401 sin sesión |
-| `ReleaseIT` | 5 | Lanzamientos: listado público completo sin filtro mensual con facetas y paginación, calendario ICS, CRUD y validaciones |
+| `ReleaseIT` | 5 | Lanzamientos: listado público completo sin filtro mensual con facetas canónicas y paginación, filtro por slug/etiqueta y alias heredados, calendario ICS, CRUD y validaciones (incluido género inválido `GEN-001`) |
 | `CorsIT` | 4 | Preflight y peticiones reales desde el origen del sitio y desde uno ajeno |
 | `SeoIT` | 3 | Sitemap (con `/lanzamientos` y sin `/categorias/*`), robots y feed global con HTML completo y ETag |
 | `ConcertImportIT` | 1 | Importación de eventos de Ticketmaster |
 
-Los unitarios (90, Surefire) siguen cubriendo la lógica pura de servicios, mappers,
-controladores y propiedades con Mockito. `mvn clean verify` encadena ambas fases: Surefire en `test`,
+Los unitarios (93, Surefire) siguen cubriendo la lógica pura de servicios (incluido
+`ReleaseGenreTest` con el catálogo de 16 géneros, alias y validación), mappers, controladores y
+propiedades con Mockito. `mvn clean verify` encadena ambas fases: Surefire en `test`,
 Failsafe en `verify`.
 
 ## Cobertura
@@ -78,8 +79,8 @@ donde una regla global se diluiría entre mappers y VOs generados.
 
 | Métrica (servicios) | Valor |
 |---|---|
-| Líneas | **1560 / 1675 = 93,1 %** |
-| Ramas | 400 / 561 = 71,3 % |
+| Líneas | **1620 / 1737 = 93,3 %** |
+| Ramas | 422 / 587 = 71,9 % |
 
 El informe HTML queda en `target/site/jacoco/index.html` y CI publica el `.exec`, el XML y
 los reportes de Surefire/Failsafe como artefactos.
@@ -92,8 +93,8 @@ permite apuntar a otro entorno.
 
 | Spec | Tests | Contenido |
 |---|---|---|
-| `e2e/public.spec.ts` | 14 | Portada y navegación estática, cinta, volver arriba, detalle, Noticias con todos los artículos publicados sin filtro por categoría, redirects heredados (`/categorias/*`, `/radar`), Lanzamientos (tabla, filtros, paginación, estados e ICS), búsqueda, agenda, 404 real, 404 con buscador/aleatorio, estáticas, sitemap/robots/feed global y `301` de feeds antiguos |
-| `e2e/admin.spec.ts` | 6 | Login obligatorio, ciclo crear→clasificar a mano→publicar→verificar→borrar, CRUD del radar y aparición en Lanzamientos, filtros, contactos de prensa y agenda editorial |
+| `e2e/public.spec.ts` | 14 | Portada y navegación estática, cinta, volver arriba, detalle, Noticias con todos los artículos publicados sin filtro por categoría, redirects heredados (`/categorias/*`, `/radar`), Lanzamientos (desplegable de género con «Todos» y 16 géneros, tabla, filtros, paginación, estados e ICS), búsqueda, agenda, 404 real, 404 con buscador/aleatorio, estáticas, sitemap/robots/feed global y `301` de feeds antiguos |
+| `e2e/admin.spec.ts` | 6 | Login obligatorio, ciclo crear→clasificar a mano→publicar→verificar→borrar, CRUD del radar con selector de género y aparición en Lanzamientos, filtros, contactos de prensa y agenda editorial |
 | `e2e/a11y.spec.ts` | 12 | axe sobre 11 páginas públicas (incluidas Noticias y Lanzamientos), login y panel autenticado |
 
 Detalles que hacen la suite fiable:
