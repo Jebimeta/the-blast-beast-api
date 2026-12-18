@@ -147,8 +147,8 @@ ejecuciones (arranque en frío de SSR, JIT de la API, cachés vacías): la misma
 puede dar 0,73 y 0,97 seguidas. Con `numberOfRuns: 5` y `aggregationMethod: 'median'` el
 resultado no lo decide un pico puntual, pero una regresión real sigue suspendiendo.
 
-Mediana de la última ejecución completa (medida antes de la reorganización de diciembre de
-2026; no se ha repetido después):
+Mediana de la última ejecución local completa (medida antes de la reorganización de
+diciembre de 2026):
 
 | URL | Performance | A11y | Buenas prácticas | SEO |
 |---|---|---|---|---|
