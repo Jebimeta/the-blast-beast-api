@@ -1,7 +1,7 @@
 # M3 — SEO técnico y sindicación
 
-> Estado: implementado y verificado en ejecución el 2026-11-09. Este documento describe
-> lo que hay construido, no lo que se planea.
+> Estado: actualizado el 2026-12-18. Este documento describe lo que hay construido, no lo
+> que se planea.
 
 ## Alcance
 
@@ -10,16 +10,16 @@ externos:
 
 - `sitemap.xml` con URLs absolutas, `lastmod` e imagen de portada.
 - `robots.txt` dinámico que bloquea el panel y la API.
-- RSS 2.0 global y por categoría, con el HTML completo y saneado de cada artículo.
-- JSON-LD `WebSite`/`Organization` con `SearchAction`, `NewsArticle`, `ItemList` de agenda,
-  `Event` por concierto y `BreadcrumbList`.
+- RSS 2.0 global, con el HTML completo y saneado de cada artículo.
+- JSON-LD `WebSite`/`Organization` con `SearchAction`, `NewsArticle`, `ItemList` de agenda y
+  Lanzamientos y `BreadcrumbList`.
 - Páginas estáticas `/sobre`, `/contacto`, `/privacidad` y `/aviso-legal` prerenderizadas
   en build.
-- Agenda pública `/agenda` y `/agenda/{slug}` incluida en el sitemap.
+- Agenda pública `/agenda` y sección Lanzamientos (`/lanzamientos`) incluidas en el sitemap.
 - Enlaces de descubrimiento del feed y del sitemap en el `<head>`.
 
-Fuera de M3: envío automático a Search Console, feeds por banda o etiqueta, AMP,
-`hreflang` (el sitio es monolingüe) y despliegue en producción.
+Fuera de M3: envío automático a Search Console, feeds por banda o etiqueta, AMP, `hreflang`
+(el sitio es monolingüe) y despliegue en producción.
 
 ## Endpoints
 
@@ -29,11 +29,13 @@ Los recursos XML viven en la raíz del dominio, no bajo `/api/v1`, y son públic
 |---|---|---|
 | GET | `/sitemap.xml` | Sitemap de URLs indexables |
 | GET | `/robots.txt` | Reglas de rastreo y referencia al sitemap |
-| GET | `/feed.xml` | RSS 2.0 global, últimos 30 artículos |
-| GET | `/categorias/{slug}/feed.xml` | RSS 2.0 de una categoría |
+| GET | `/feed.xml` | RSS 2.0 global, últimos 30 artículos publicados |
 
-`SecurityConfig` permite estos `GET` sin autenticación. Caddy los enruta a la API antes
-del catch-all del frontend; el resto del sitio sigue pasando por el SSR de Angular.
+Las antiguas rutas `/categorias/{slug}/feed.xml` ya no las sirve la API: Caddy responde
+`301` a `/feed.xml`.
+
+`SecurityConfig` permite estos `GET` sin autenticación. Caddy enruta estas rutas a la API
+antes del catch-all del frontend; el resto del sitio sigue pasando por el SSR de Angular.
 
 Todos los XML se generan a mano en `SitemapService` y `FeedService` con `XmlSupport`
 (escape de texto, CDATA y fechas ISO-8601/RFC 1123). No se añaden dependencias ni se
@@ -47,22 +49,29 @@ contamina el contrato OpenAPI JSON.
 |---|---|---|---|
 | `/` | `hourly` | `1.0` | Actualización del artículo más reciente |
 | `/articulos` | `daily` | `0.8` | Actualización del artículo más reciente |
+| `/lanzamientos` | `daily` | `0.8` | Última actualización de un lanzamiento visible |
 | `/agenda` | `daily` | `0.7` | Última actualización de un concierto próximo |
 | `/sobre` | `monthly` | `0.4` | — |
 | `/contacto` | `monthly` | `0.3` | — |
 | `/privacidad` | `monthly` | `0.2` | — |
 | `/aviso-legal` | `monthly` | `0.2` | — |
-| `/categorias/{slug}` | `daily` | `0.6` | Último artículo publicado de esa categoría |
 | `/bandas/{slug}` | `weekly` | `0.5` | — |
-| `/agenda/{slug}` | `weekly` | `0.5` | `updatedAt` del concierto |
 | `/articulos/{slug}` | `weekly` | `0.7` | `updatedAt` del artículo |
 
 Reglas:
 
 - Solo entran artículos `PUBLISHED`. Los borradores y archivados responden 404/410 y no
   deben indexarse.
-- Solo entran conciertos próximos (`startAt >= ahora`), visibles (`hidden = false`) y con
-  estado distinto de `CANCELLED` o `ARCHIVED`. El listado se limita a 500 eventos.
+- La agenda no tiene ficha de detalle pública: el sitemap solo publica `/agenda`. Su
+  `lastmod` sale de los conciertos próximos (`startAt >= ahora`), visibles
+  (`hidden = false`) y con estado distinto de `CANCELLED` o `ARCHIVED`, con un máximo de
+  500 eventos consultados.
+- No se publican URLs `/categorias/*`: las categorías son etiquetas internas y visuales, no
+  secciones públicas. Los redirects legacy de `/categorias/:slug` y `/radar` los resuelve
+  Angular en el frontend, no el sitemap.
+- `/lanzamientos` se incluye siempre; su `lastmod` sale del lanzamiento visible actualizado
+  más recientemente (si no hay ninguno, se omite). Solo entran lanzamientos visibles
+  (`hidden = false`).
 - Todas las URLs son absolutas y salen de `SITE_BASE_URL`; nunca rutas relativas.
 - Si un artículo tiene portada, se añade la extensión de imágenes de Google con la
   variante `hero` en `<image:loc>`. El original no se publica.
@@ -71,8 +80,8 @@ Reglas:
 
 ## Feeds RSS
 
-`FeedService` genera RSS 2.0 con los 30 artículos publicados más recientes, global o
-filtrado por categoría.
+`FeedService` genera un único RSS 2.0 global con los 30 artículos publicados más recientes
+de todas las categorías, sin filtrar por sección.
 
 Cada canal incluye:
 
@@ -87,12 +96,12 @@ Cada ítem incluye:
   por `MarkdownService`; el feed no vuelve a interpretar Markdown.
 - `media:content` con la variante `hero`, tipo MIME y dimensiones.
 
-Un slug de categoría inexistente devuelve `404 CATEGORY_NOT_FOUND` con el formato de error
-habitual.
+Los feeds por categoría desaparecieron de la API y de `FeedService`. Las URLs antiguas
+`/categorias/{slug}/feed.xml` las intercepta Caddy con un `301` hacia `/feed.xml`.
 
 ## Caché y ETag
 
-- Sitemap y feeds: `ETag` MD5 del cuerpo, `Cache-Control: max-age=300, public,
+- Sitemap y feed: `ETag` MD5 del cuerpo, `Cache-Control: max-age=300, public,
   s-maxage=600, stale-while-revalidate=86400`.
 - `robots.txt`: `Cache-Control: max-age=3600, public`.
 - Si `If-None-Match` coincide, la respuesta es `304 Not Modified` sin cuerpo.
@@ -103,14 +112,16 @@ habitual.
 
 `SeoService` centraliza todo lo que va en el `<head>`:
 
-- `<title>`, `description` y canonical. En listados paginados el canonical conserva
-  `?page=N` para no colapsar páginas distintas.
+- `<title>`, `description` y canonical. En Noticias (`/articulos`) el canonical conserva
+  `?page=N` (la página 0 omite `?page`) para no colapsar páginas distintas. En Lanzamientos
+  (`/lanzamientos`) conserva `genero`, `tipo` y `pagina` (1-based) solo cuando están
+  presentes.
 - Open Graph (`og:site_name`, `og:locale`, `og:type`, `og:url`, `og:title`,
   `og:description`, `og:image`) y Twitter Card.
 - En artículos: `article:published_time`, `article:modified_time`, `article:section` y
   `author`.
-- `robots` con `index,follow` en contenido público y `noindex,follow` en búsqueda,
-  404 y 410. Las páginas no indexables no publican canonical.
+- `robots` con `index,follow` en contenido público y `noindex,follow` en búsqueda, agenda
+  filtrada, 404 y 410. Las páginas no indexables no publican canonical.
 
 JSON-LD (varios scripts gestionados por `id`, sin duplicados):
 
@@ -118,22 +129,21 @@ JSON-LD (varios scripts gestionados por `id`, sin duplicados):
 |---|---|
 | Portada | `WebSite` + `Organization` con `SearchAction` a `/buscar?q=` |
 | Detalle de artículo | `NewsArticle` con autor, sección, fechas, imagen y `mainEntityOfPage` |
+| Noticias (`/articulos`) | `BreadcrumbList` Inicio → Noticias |
+| Lanzamientos (`/lanzamientos`) | `BreadcrumbList` Inicio → Lanzamientos + `ItemList` de la página |
 | Agenda | `ItemList` con los conciertos de la página y `BreadcrumbList` |
-| Detalle de concierto | `Event` con fechas, recinto, precios y artistas + `BreadcrumbList` |
-| Detalle, categoría y banda | `BreadcrumbList` con posiciones y URLs absolutas |
+| Detalle de artículo y banda | `BreadcrumbList` con posiciones y URLs absolutas (en el detalle, Inicio → Noticias → titular) |
 
 Descubrimiento del feed:
 
-- `index.html` declara `/feed.xml` como `alternate`.
-- Las páginas de categoría añaden un `link[rel=alternate]` propio con
-  `/categorias/{slug}/feed.xml`; `SeoService` lo elimina al cambiar de ruta.
+- `index.html` declara `/feed.xml` como `alternate`; no hay enlaces a feeds por categoría.
 - El footer enlaza el feed global y las páginas estáticas.
 
 ## Páginas estáticas y prerender selectivo
 
 Rutas nuevas: `/sobre`, `/contacto`, `/privacidad` y `/aviso-legal`, con contenido propio y
-el mismo layout público. La agenda (`/agenda` y `/agenda/{slug}`) se renderiza en servidor
-por petición porque depende de la API de conciertos.
+el mismo layout público. La agenda (`/agenda`) y Lanzamientos (`/lanzamientos`) se renderizan
+en servidor por petición porque dependen de la API.
 
 `app.routes.server.ts` queda así:
 
@@ -141,12 +151,11 @@ por petición porque depende de la API de conciertos.
 |---|---|
 | `/sobre`, `/contacto`, `/privacidad`, `/aviso-legal` | `RenderMode.Prerender` |
 | `/admin/**` | `RenderMode.Client` |
-| Resto (incluida `/agenda`) | `RenderMode.Server` |
+| Resto (incluidas `/agenda` y `/lanzamientos`) | `RenderMode.Server` |
 
 El prerender de las cuatro páginas ocurre en `npm run build`. Como no dependen de datos
-dinámicos, el build no necesita la API. `CategoryStore.load()` falla de forma controlada
-si la API no está disponible: el HTML prerenderizado sale sin las categorías en la
-navegación y se hidrata en el navegador.
+dinámicos y la navegación es estática (Inicio · Noticias · Lanzamientos · Agenda), el build
+no necesita la API ni espera a que se carguen las categorías.
 
 `/aviso-legal` lee sus datos de `legal-data.ts`. Mientras falten el titular, el NIF o el
 domicilio, la página muestra un aviso de configuración pendiente y se publica con
@@ -162,53 +171,78 @@ En producción hay que sobreescribirlo con el dominio definitivo.
 `infra/Caddyfile` añade, antes del catch-all del frontend:
 
 ```
-handle /sitemap.xml          -> api:8080
-handle /robots.txt           -> api:8080
-handle /feed.xml             -> api:8080
-handle /categorias/*/feed.xml -> api:8080
+handle /sitemap.xml             -> api:8080
+handle /robots.txt              -> api:8080
+handle /feed.xml                -> api:8080
+handle /categorias/*/feed.xml {
+    redir * /feed.xml 301
+}
 ```
 
 El orden importa: los `handle` se evalúan de arriba abajo y estas rutas deben quedar antes
-del `handle` general del SSR.
+del `handle` general del SSR. En `redir`, el primer argumento es el matcher (`*`) y el
+segundo el destino; escribir `redir /feed.xml 301` haría que Caddy interpretase `/feed.xml`
+como matcher.
 
 ## Pruebas y verificación
 
-Backend: **29 tests** (21 previos + 8 de M3):
+Backend: **11 tests** específicos de M3 (5 de `SitemapServiceTest`, 1 de `FeedServiceTest`,
+2 de `SeoControllerTest` y 3 de `SeoIT`):
 
-- `SitemapServiceTest` (4): URLs públicas absolutas, variante `hero` como imagen,
-  ausencia de `lastmod` sin artículos y conciertos próximos.
-- `FeedServiceTest` (3): RSS global con contenido, autor y portada; feed de categoría;
-  categoría desconocida.
+- `SitemapServiceTest` (5): URLs públicas absolutas (incluidas `/lanzamientos` y
+  `/aviso-legal`, sin `/categorias/*`), variante `hero` como imagen, ausencia de `lastmod`
+  sin artículos, `lastmod` de `/lanzamientos` desde el último lanzamiento visible
+  actualizado y agenda con el `lastmod` de los conciertos próximos.
+- `FeedServiceTest` (1): RSS global con contenido completo en CDATA, autor, categoría y
+  portada `hero`.
 - `SeoControllerTest` (2): ETag/304 del sitemap y reglas de `robots.txt`.
+- `SeoIT` (3, integración con PostgreSQL real): sitemap con URLs absolutas, `image:loc`
+  `hero`, `/lanzamientos`, sin `/categorias/` y ETag/304; `robots.txt`; feed global con
+  HTML completo y `media:content`.
 
-Frontend: build correcto y **7 tests** en verde (los 3 existentes más 4 de `SeoService`). El
-build prerenderiza las tres rutas estáticas
-(`dist/the-blast-beast-web/browser/{sobre,contacto,privacidad}/index.html`).
+Frontend: los 56 tests unitarios (18 ficheros) cubren las reglas de `SeoService` (canonical
+con `?page=N`, `noindex` sin canonical, JSON-LD de artículo, migas e `ItemList`), la
+resolución de Noticias sin filtro de categoría, Lanzamientos (utilidades, resolver y página
+con filtros, paginación y estados) y el enlace a `/feed.xml` en el pie. El build prerenderiza
+las cuatro rutas estáticas
+(`dist/the-blast-beast-web/browser/{sobre,contacto,privacidad,aviso-legal}/index.html`).
 
 Verificación en Docker a través de Caddy (`http://localhost:8088`):
 
-- `/sitemap.xml`: 200, XML, URLs absolutas, `lastmod`, `image:loc` con la variante `hero`.
+- `/sitemap.xml`: 200, XML, URLs absolutas, `lastmod`, `image:loc` con la variante `hero`,
+  `/lanzamientos` y ninguna URL `/categorias/*`.
 - `/robots.txt`: 200, bloquea `/admin` y `/api/`, apunta al sitemap absoluto.
-- `/feed.xml`: 200, RSS 2.0, `content:encoded` en CDATA, `dc:creator`, `media:content`,
-  UTF-8 correcto.
-- `/categorias/conciertos/feed.xml`: 200 con título y `atom:link` propios;
-  `/categorias/inexistente/feed.xml`: 404.
+- `/feed.xml`: 200, RSS 2.0 con los artículos publicados de todas las categorías,
+  `content:encoded` en CDATA, `dc:creator`, `media:content` y UTF-8 correcto.
+- `/categorias/conciertos/feed.xml`: `301` a `/feed.xml` servido por Caddy; la API ya no
+  expone feeds por categoría.
 - ETag del sitemap: segunda petición con `If-None-Match` devuelve 304.
 - `/sobre`, `/contacto`, `/privacidad` y `/aviso-legal`: 200 con canonical absoluto al
   origen público (el aviso legal sale con `noindex` mientras falten los datos del titular).
-- `/agenda` y `/agenda/{slug}`: 200, `ItemList`/`Event`, canonical y `BreadcrumbList`.
+- `/lanzamientos`: 200, `BreadcrumbList` Inicio → Lanzamientos + `ItemList` de la página,
+  tabla completa y canonical con `genero`, `tipo` y `pagina` (1-based) solo cuando están
+  presentes.
+- `/articulos` (Noticias): título «Todas las noticias — The Blast Beast», `BreadcrumbList`
+  Inicio → Noticias y canonical `/articulos?page=N` (la página 0 omite `?page`).
+- `/agenda`: 200, `ItemList` con los conciertos de la página y `BreadcrumbList`; canonical
+  en la agenda sin filtros y `noindex` sin canonical cuando hay filtros. No hay ficha de
+  detalle: los enlaces del listado apuntan a `/agenda#slug`.
+- Redirects heredados: `/categorias/lanzamientos` → `/lanzamientos` (convierte `page` en
+  `pagina`), cualquier otra `/categorias/:slug` → `/articulos` y `/radar` →
+  `/lanzamientos`.
 - Portada: enlace RSS y JSON-LD `WebSite`/`SearchAction`.
-- Artículo: `NewsArticle`, `BreadcrumbList`, canonical y `og:image` con la variante `hero`.
-- Categoría paginada: canonical con `?page=1`, feed propio y `BreadcrumbList`.
+- Artículo: `NewsArticle`, `BreadcrumbList` Inicio → Noticias → titular, canonical y
+  `og:image` con la variante `hero`.
 - Artículo inexistente: 404 real con `noindex`.
 
 ## Límites conocidos
 
 - Un único sitemap. El límite de 50 000 URLs / 50 MB se alcanzará muy lejos con el ritmo
   actual; cuando ocurra, se parte en un índice de sitemaps.
-- El sitemap incluye como máximo 500 conciertos próximos. Si la agenda crece por encima,
-  hay que paginar o subir el límite antes de que se queden eventos fuera.
-- Los feeds devuelven 30 ítems y no paginan; es el comportamiento habitual en RSS.
+- El `lastmod` de `/agenda` se calcula con hasta 500 conciertos próximos visibles. Si la
+  agenda crece por encima, hay que paginar o subir el límite para que los cambios en
+  conciertos posteriores también actualicen la fecha.
+- El feed devuelve 30 ítems y no pagina; es el comportamiento habitual en RSS.
 - El sitemap se regenera en cada petición. Si el tráfico o el catálogo crecen, el siguiente
   paso es cachear el XML en memoria con invalidación al publicar.
 - `SITE_BASE_URL` incorrecto en build produce canonical y OG incorrectos en las páginas

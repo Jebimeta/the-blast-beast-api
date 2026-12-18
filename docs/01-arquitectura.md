@@ -1,12 +1,13 @@
 # Arquitectura — Portal de noticias de heavy metal
 
-> Documento vivo. Versión 0.6 (M0–M5 implementados; M5 pendiente solo del despliegue real).
+> Documento vivo. Versión 0.7 (M0–M5 implementados; M5 pendiente solo del despliegue real).
 
 ## 1. Objetivo y alcance
 
 Portal de noticias de heavy metal con publicación real y valor de portfolio. Dos usos:
 
-1. **Público**: leer noticias por género, buscar, seguir bandas, suscribirse al RSS.
+1. **Público**: leer Noticias y Lanzamientos, consultar la Agenda de conciertos, buscar,
+   seguir bandas y suscribirse al RSS global.
 2. **Redacción**: un editor (tú) publica artículos; el modelo ya soporta más personal.
 
 **Fuera del MVP** (diseñado, no construido): comentarios, newsletter con doble opt-in, multipublicación en redes.
@@ -70,7 +71,7 @@ com.theblastbeast
 ├── properties/             # @ConfigurationProperties tipadas
 ├── controller/             # implementa *ApiDelegate (generado)
 ├── mapper/                 # MapStruct: entidad -> VO
-├── service/                # ArticleService, CategoryService, BandService
+├── service/                # ArticleService, ReleaseService, ConcertService, FeedService, SitemapService…
 ├── repository/             # Spring Data + búsqueda full-text nativa
 ├── domain/
 │   ├── entity/             # entidades JPA
@@ -198,20 +199,30 @@ Notas:
 
 ### 4.4 API (`/api/v1`)
 
-**Público — implementado en M1:**
+**Público — implementado (M1 y ampliaciones posteriores):**
 
 | Método | Ruta | Descripción |
 |---|---|---|
 | GET | `/articles` | Listado paginado; filtros `category`, `tag`, `band`, `q`, `sort`, `page`, `size` |
 | GET | `/articles/featured` | Cinco noticias destacadas |
+| GET | `/articles/random` | Un artículo publicado aleatorio (para el 404) |
 | GET | `/articles/{slug}` | Detalle; 404 si no existe o es borrador, 410 si archivado |
-| GET | `/categories` | Categorías con conteo de publicados |
+| GET | `/categories` | Categorías con conteo de publicados (etiquetas internas/visuales) |
+| GET | `/releases` | Todos los lanzamientos visibles ordenados por fecha; filtros `genre`, `type`, `page`, `size` (máx. 100) |
+| GET | `/releases/calendar.ics` | Calendario iCalendar de los lanzamientos visibles (`months`) |
+| GET | `/concerts` | Agenda pública; filtros de género, ciudad, banda y fecha, con paginación |
+| GET | `/concerts/facets` | Facetas globales para los filtros de la agenda |
+| GET | `/concerts/{slug}` | Detalle de concierto en la API (la web solo publica el listado `/agenda`) |
 | GET | `/bands/{slug}` | Banda + noticias relacionadas |
 | GET | `/search?q=` | Búsqueda full-text (mínimo 2 caracteres) |
 | GET | `/ping` | Estado del servicio |
 
 `sort` acepta `latest`, `oldest` y `relevance`. Los filtros se combinan entre sí. El listado
 devuelve `content`, `page`, `size`, `totalElements`, `totalPages`, `first` y `last`.
+`category` sigue disponible en la API, pero la web ya no lo usa para separar secciones:
+`/articulos` (Noticias) reúne todos los artículos publicados y la categoría se muestra solo
+como etiqueta. Los lanzamientos ocultos no aparecen en `/releases` ni en el `.ics`; la agenda
+excluye ocultos, cancelados y archivados.
 
 **Redacción — diseñado para M2:**
 
@@ -234,11 +245,14 @@ la redacción a pasar antes por una pantalla de taxonomía, que ya no existe en 
 
 | Método | Ruta | Descripción |
 |---|---|---|
-| GET | `/feed.xml` | RSS 2.0 global |
-| GET | `/categorias/{slug}/feed.xml` | RSS 2.0 por categoría |
-| GET | `/sitemap.xml` | Generado desde artículos publicados, con imagen `hero` |
+| GET | `/feed.xml` | RSS 2.0 global: últimos 30 artículos publicados, sin filtro por categoría |
+| GET | `/sitemap.xml` | Generado desde artículos publicados, `/lanzamientos`, agenda y páginas estáticas, con imagen `hero` |
 | GET | `/robots.txt` | Reglas de rastreo y referencia al sitemap |
 | GET | `/actuator/health` | Liveness/readiness |
+
+El único feed es el global; Caddy responde `301` de `/categorias/*/feed.xml` a `/feed.xml`.
+El sitemap no publica URLs `/categorias/*`. La web resuelve los redirects heredados de
+`/categorias/:slug` y `/radar` en el cliente.
 
 El `openapi.yaml` es la fuente de verdad: genera los delegates del backend **y** el cliente TypeScript de Angular. Un solo contrato, cero DTOs duplicados a mano.
 
@@ -251,17 +265,20 @@ El `openapi.yaml` es la fuente de verdad: genera los delegates del backend **y**
 ```
 web/src/app/
 ├── core/
-│   ├── api/          # modelos, ArticleApiService, API_BASE_URL
+│   ├── api/          # modelos, ArticleApiService, ReleaseApiService, ConcertApiService, API_BASE_URL
+│   ├── auth/         # adminGuard
 │   ├── seo/          # SeoService (title, meta, canonical, OG, JSON-LD), SITE_URL
-│   ├── category-store.ts
 │   └── format.ts
-├── layout/           # header con buscador y secciones, footer
+├── layout/           # header con buscador y navegación estática (Inicio · Noticias · Lanzamientos · Agenda), footer
 ├── features/
-│   ├── home/         # portada + resolver
-│   ├── articles/     # tarjeta, archivo, detalle, resolvers
+│   ├── admin/        # login, layout, artículos, editor, radar, agenda, contactos y cuenta
+│   ├── agenda/       # agenda pública + resolvers
+│   ├── articles/     # tarjeta, Noticias, detalle, resolvers
 │   ├── bands/        # ficha de banda + resolver
+│   ├── home/         # portada + resolver
+│   ├── releases/     # Lanzamientos: tabla, filtros, paginación y resolver
 │   ├── search/       # búsqueda + resolver
-│   ├── static/       # sobre, contacto y privacidad (prerender)
+│   ├── static/       # sobre, contacto, privacidad y aviso legal (prerender)
 │   └── not-found/
 ├── app.routes.ts
 └── app.routes.server.ts
@@ -269,20 +286,33 @@ web/src/app/
 
 - Rutas lazy por feature; `resolve` entrega los datos y `withComponentInputBinding()` los
   convierte en `input.required` del componente.
-- `CategoryStore` se carga una vez con `provideAppInitializer` para la navegación global.
+- La navegación es estática (Inicio · Noticias · Lanzamientos · Agenda). `/articulos`
+  (Noticias) lista todos los artículos publicados sin filtrar por categoría; `/lanzamientos`
+  muestra la tabla completa del radar editorial y `/agenda` la agenda de conciertos.
+- Las rutas heredadas se resuelven con `RedirectFunction`: `/categorias/lanzamientos` →
+  `/lanzamientos` (convierte `page` 0-based en `pagina` 1-based y descarta `mes`), cualquier
+  otra `/categorias/:slug` → `/articulos` conservando `page` y el resto de parámetros, y
+  `/radar` → `/lanzamientos`.
 - Estado con **signals**; RxJS solo para HTTP y eventos.
 - `OnPush` en todos los componentes.
-- Interceptores previstos para M2: `authInterceptor` (token + refresh), `errorInterceptor`
-  (ProblemDetail → toast), `loadingInterceptor` (barra global opcional).
+- `authInterceptor` adjunta el `Bearer` solo a endpoints privados, refresca una vez si ha
+  caducado y redirige al login si falla.
 
 ### 5.2 SSR y SEO
 
 - `@angular/ssr` con **`RenderMode.Server`** en las rutas que dependen de datos: el contenido
-  cambia con cada publicación. `/sobre`, `/contacto` y `/privacidad` usan
-  **`RenderMode.Prerender`** porque son estáticas y no necesitan la API en build.
+  cambia con cada publicación (`/`, `/articulos`, `/articulos/:slug`, `/lanzamientos`,
+  `/agenda`, `/bandas/:slug`, `/buscar`). `/sobre`, `/contacto`, `/privacidad` y
+  `/aviso-legal` usan **`RenderMode.Prerender`** porque son estáticas y no necesitan la API
+  en build.
 - `SeoService` aplica por ruta: `<title>`, `description`, `canonical`, Open Graph, Twitter Card
-  y JSON-LD (`WebSite`/`SearchAction`, `NewsArticle`, `BreadcrumbList`).
-- Búsqueda, 404 y 410 llevan `noindex,follow` y no publican canonical.
+  y JSON-LD (`WebSite`/`SearchAction`, `NewsArticle`, `ItemList`, `BreadcrumbList`). El
+  canonical de Noticias conserva `?page=N` (la página 0 lo omite) y el de Lanzamientos
+  conserva `genero`, `tipo` y `pagina` (1-based) cuando están presentes.
+- Búsqueda, agenda filtrada, 404 y 410 llevan `noindex,follow` y no publican canonical.
+- La API genera `/sitemap.xml`, `/robots.txt` y el único RSS global `/feed.xml`; Caddy los
+  publica en la raíz del dominio y responde `301` de `/categorias/*/feed.xml` a `/feed.xml`.
+  El sitemap incluye `/lanzamientos` y la agenda y excluye `/categorias/*`.
 - `RESPONSE_INIT` fija el status HTTP real (404/410) en la respuesta SSR.
 - `SITE_BASE_URL` inyecta el origen público para canonical y OG; en el navegador se deduce
   de `location` y en build alimenta el HTML prerenderizado.
@@ -357,7 +387,7 @@ El runbook completo está en [`06-produccion.md`](./06-produccion.md).
 | **M0 Fundaciones** ✅ | Maven+Angular, Docker Compose, Flyway base, OpenAPI, CI, `/actuator/health` | 2–3 días | `docker compose up` deja el entorno listo; CI en verde en el primer push |
 | **M1 Lectura** ✅ | Entidades, migraciones, endpoints públicos, home/listado/detalle/búsqueda, seed | 2 semanas | Contenido de ejemplo navegable con datos reales y filtros |
 | **M2 Redacción** ✅ | Auth con roles, CRUD, editor Markdown, portada por artículo, revisiones | 2 semanas | Publicar un artículo con su portada sin tocar la BD |
-| **M3 SEO** ✅ | Sitemap, robots, RSS global y por categoría, JSON-LD, prerender selectivo, 404/410 ya en M1 | 1 semana | Rich Results válidos; sitemap enviado a Search Console |
+| **M3 SEO** ✅ | Sitemap, robots, RSS global, JSON-LD, prerender selectivo, 404/410 ya en M1 | 1 semana | Rich Results válidos; sitemap enviado a Search Console |
 | **M4 Calidad** ✅ | Testcontainers, cobertura, e2e Playwright, a11y AA, Lighthouse | 1 semana | Cobertura de servicios > 70 %, Lighthouse ≥ 90/95, 0 violaciones axe |
 | **M5 Producción** | VPS, dominio, TLS, backups, monitorización, RGPD | 1 semana | Infraestructura implementada y validada; falta el despliegue real con VPS/dominio y backup restaurado en producción |
 | **M6 Crecimiento** | Newsletter doble opt-in, más roles, comentarios, relacionadas | según demanda | — |

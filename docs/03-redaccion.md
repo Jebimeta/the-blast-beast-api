@@ -1,14 +1,14 @@
 # M2 — Redacción
 
-> Estado: implementado y verificado en ejecución el 2026-11-26. Este documento describe
-> lo que hay construido, no lo que se planea.
+> Estado: actualizado el 2026-12-18. Este documento describe lo que hay construido, no lo
+> que se planea.
 
 ## Alcance
 
 La redacción puede entrar en un panel privado y publicar sin tocar SQL: crear y editar
-noticias en Markdown, subir la portada propia de cada una, clasificarlas con su categoría,
-bandas y etiquetas, consultar el historial de versiones y mover cada pieza entre borrador,
-publicado y archivado.
+noticias en Markdown, subir la portada propia de cada una, clasificarlas con su categoría
+(etiqueta interna y visual, no sección pública), bandas y etiquetas, consultar el historial
+de versiones y mover cada pieza entre borrador, publicado y archivado.
 
 Fuera de M2: cuentas de personal con permisos distintos de ADMIN (el modelo ya los soporta),
 RSS, sitemap, prerender y despliegue en producción.
@@ -120,16 +120,19 @@ Reglas:
 - Archivar un artículo hace que su URL pública responda `410`.
 - Cada `PUT` guarda la versión anterior en `article_revisions` con editor y fecha.
 - Las categorías con artículos no se pueden borrar (`CATEGORY_IN_USE`).
-- La categoría (sección del portal) sigue siendo un desplegable con las secciones
-  existentes. Bandas y etiquetas se escriben a mano en dos campos de chips, sin catálogo
-  que consultar.
+- La categoría sigue siendo un desplegable con las cuatro categorías base, pero actúa solo
+  como etiqueta interna y visual: no genera secciones públicas ni enlaces
+  `/categorias/:slug`. Bandas y etiquetas se escriben a mano en dos campos de chips, sin
+  catálogo que consultar.
 - Las cuatro categorías base (Noticias, Conciertos, Lanzamientos y Entrevistas) se siembran
   con `V4__base_categories.sql`; producción no depende del seed de desarrollo.
 - Al guardar, cada nombre se resuelve contra la ficha existente (sin distinguir
   mayúsculas) o se crea una nueva con su slug. La banda escrita en el editor queda
   enlazada a `/bandas/{slug}`, que lista sus noticias publicadas.
-- Todas las secciones, incluida «Noticias», filtran por la categoría del artículo. La
-  etiqueta `noticias` ya no es necesaria para aparecer en esa sección.
+- `/articulos` (Noticias) reúne todos los artículos publicados sin filtrar por categoría; la
+  categoría solo se muestra como etiqueta en tarjetas y detalle. Las antiguas
+  `/categorias/lanzamientos` redirigen a `/lanzamientos` y el resto de `/categorias/:slug`
+  a `/articulos`; `/radar` redirige a `/lanzamientos`.
 
 ## Markdown y saneado
 
@@ -177,7 +180,7 @@ Rutas bajo `/admin`, renderizadas en cliente (`RenderMode.Client`):
 | `/admin/articulos` | Listado con filtros por estado y texto, acciones de estado y borrado |
 | `/admin/articulos/nuevo` | Editor de artículo nuevo |
 | `/admin/articulos/:id` | Editor con vista previa, autoguardado, clasificación e historial |
-| `/admin/radar` | CRUD del radar de lanzamientos |
+| `/admin/radar` | CRUD editorial del radar de lanzamientos (se publica en `/lanzamientos`) |
 | `/admin/agenda` | Sincronización con Ticketmaster, historial y curación de conciertos |
 | `/admin/contactos` | Contactos de prensa con búsqueda, filtro por categoría y descarga CSV/Excel |
 | `/admin/cuenta` | Cambio de contraseña del usuario autenticado |
@@ -218,12 +221,12 @@ el contenido de ejemplo de M1. Es repetible y no se carga en producción.
 
 ## Pruebas
 
-- Backend: 103 tests unitarios y 76 de integración con Testcontainers. La portada añade
+- Backend: 90 tests unitarios y 75 de integración con Testcontainers. La portada añade
   `AdminArticleCoverIT` (8 casos: subida, reemplazo, metadatos, borrado, limpieza con el
   artículo, publicación obligatoria, validación y autenticación); `AdminArticleIT` cubre
   además la creación manual de bandas y etiquetas y el enlace a la página de banda.
-- Frontend: 50 tests unitarios (páginas públicas y de redacción, incluida la vista de
-  contactos de prensa, la agenda editorial y el campo de chips `NameListInput`).
+- Frontend: 56 tests unitarios (18 ficheros; incluye páginas públicas, Lanzamientos,
+  redacción, contactos de prensa, agenda editorial y el campo de chips `NameListInput`).
 - Verificación manual en navegador: login, restauración de sesión, guard, CRUD de
   artículos y clasificación manual, subida y reemplazo de portada con variantes, borrado
   conjunto, revisiones, 404/410 públicos y logout.

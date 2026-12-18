@@ -13,7 +13,6 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.util.DigestUtils;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -50,13 +49,6 @@ public class SeoController {
     public ResponseEntity<String> feed(
             @RequestHeader(value = HttpHeaders.IF_NONE_MATCH, required = false) String ifNoneMatch) {
         return xml(feedService.globalFeed(), RSS, ifNoneMatch);
-    }
-
-    @GetMapping("/categorias/{slug}/feed.xml")
-    public ResponseEntity<String> categoryFeed(
-            @PathVariable String slug,
-            @RequestHeader(value = HttpHeaders.IF_NONE_MATCH, required = false) String ifNoneMatch) {
-        return xml(feedService.categoryFeed(slug), RSS, ifNoneMatch);
     }
 
     @GetMapping("/robots.txt")

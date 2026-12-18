@@ -28,10 +28,10 @@ public class ReleaseController implements ReleasesApiDelegate {
 
     @Override
     public ResponseEntity<ReleasePage> listReleases(
-            String month, String genre, ReleaseType type, Integer page, Integer size) {
+            String genre, ReleaseType type, Integer page, Integer size) {
         log.debug("INIT - ReleaseController -> listReleases()");
         ResponseEntity<ReleasePage> response =
-                ResponseEntity.ok(releaseService.list(month, genre, type, page, size));
+                ResponseEntity.ok(releaseService.list(genre, type, page, size));
         log.debug("END - ReleaseController -> listReleases()");
         return response;
     }

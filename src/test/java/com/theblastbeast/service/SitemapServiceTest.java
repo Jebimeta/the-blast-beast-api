@@ -12,6 +12,7 @@ import com.theblastbeast.domain.entity.Category;
 import com.theblastbeast.domain.entity.Concert;
 import com.theblastbeast.domain.entity.ConcertStatus;
 import com.theblastbeast.domain.entity.MediaAsset;
+import com.theblastbeast.domain.entity.Release;
 import com.theblastbeast.domain.entity.User;
 import com.theblastbeast.domain.vo.MediaAssetKind;
 import com.theblastbeast.domain.vo.MediaSummary;
@@ -19,14 +20,16 @@ import com.theblastbeast.domain.vo.MediaVariant;
 import com.theblastbeast.properties.SiteProperties;
 import com.theblastbeast.repository.ArticleRepository;
 import com.theblastbeast.repository.BandRepository;
-import com.theblastbeast.repository.CategoryRepository;
 import com.theblastbeast.repository.ConcertRepository;
+import com.theblastbeast.repository.ReleaseRepository;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -48,13 +51,13 @@ class SitemapServiceTest {
     private ArticleRepository articleRepository;
 
     @Mock
-    private CategoryRepository categoryRepository;
-
-    @Mock
     private BandRepository bandRepository;
 
     @Mock
     private ConcertRepository concertRepository;
+
+    @Mock
+    private ReleaseRepository releaseRepository;
 
     @Mock
     private MediaService mediaService;
@@ -66,8 +69,8 @@ class SitemapServiceTest {
 
     @BeforeEach
     void setUp() {
-        sitemapService = new SitemapService(articleRepository, categoryRepository,
-                bandRepository, concertRepository, mediaService, PROPERTIES, CLOCK);
+        sitemapService = new SitemapService(articleRepository,
+                bandRepository, concertRepository, releaseRepository, mediaService, PROPERTIES, CLOCK);
 
         category = new Category();
         category.setId(1L);
@@ -97,11 +100,10 @@ class SitemapServiceTest {
     }
 
     @Test
-    @DisplayName("incluye portada, archivo, páginas estáticas, taxonomía y artículos publicados con URLs absolutas")
+    @DisplayName("incluye portada, noticias, lanzamientos, agenda, páginas estáticas, bandas y artículos publicados")
     void incluyeUrlsPublicas() {
         when(articleRepository.findAllByStatusWithCover(ArticleStatus.PUBLISHED))
                 .thenReturn(List.of(article));
-        when(categoryRepository.findAll(any(Sort.class))).thenReturn(List.of(category));
         when(bandRepository.findAll(any(Sort.class))).thenReturn(List.of(band));
         when(mediaService.toSummaryMap(any())).thenReturn(Map.of());
 
@@ -110,15 +112,15 @@ class SitemapServiceTest {
         assertThat(xml).startsWith("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
         assertThat(xml).contains("<loc>https://theblastbeast.test/</loc>");
         assertThat(xml).contains("<loc>https://theblastbeast.test/articulos</loc>");
+        assertThat(xml).contains("<loc>https://theblastbeast.test/lanzamientos</loc>");
         assertThat(xml).contains("<loc>https://theblastbeast.test/agenda</loc>");
         assertThat(xml).contains("<loc>https://theblastbeast.test/sobre</loc>");
         assertThat(xml).contains("<loc>https://theblastbeast.test/contacto</loc>");
         assertThat(xml).contains("<loc>https://theblastbeast.test/privacidad</loc>");
         assertThat(xml).contains("<loc>https://theblastbeast.test/aviso-legal</loc>");
-        assertThat(xml).contains("<loc>https://theblastbeast.test/categorias/noticias</loc>");
         assertThat(xml).contains("<loc>https://theblastbeast.test/bandas/metallica</loc>");
         assertThat(xml).contains("<loc>https://theblastbeast.test/articulos/metallica-anuncia-gira</loc>");
-        assertThat(xml).doesNotContain("/buscar").doesNotContain("/admin");
+        assertThat(xml).doesNotContain("/categorias/").doesNotContain("/buscar").doesNotContain("/admin");
         assertThat(xml).contains("<lastmod>2026-11-08T11:00:00Z</lastmod>");
         verify(articleRepository).findAllByStatusWithCover(ArticleStatus.PUBLISHED);
     }
@@ -139,7 +141,6 @@ class SitemapServiceTest {
 
         when(articleRepository.findAllByStatusWithCover(ArticleStatus.PUBLISHED))
                 .thenReturn(List.of(article));
-        when(categoryRepository.findAll(any(Sort.class))).thenReturn(List.of(category));
         when(bandRepository.findAll(any(Sort.class))).thenReturn(List.of(band));
         when(mediaService.toSummaryMap(any())).thenReturn(Map.of(5L, summary));
 
@@ -154,7 +155,6 @@ class SitemapServiceTest {
     void omiteLastmodSinArticulos() {
         when(articleRepository.findAllByStatusWithCover(ArticleStatus.PUBLISHED))
                 .thenReturn(List.of());
-        when(categoryRepository.findAll(any(Sort.class))).thenReturn(List.of());
         when(bandRepository.findAll(any(Sort.class))).thenReturn(List.of());
         when(mediaService.toSummaryMap(any())).thenReturn(Map.of());
 
@@ -162,6 +162,28 @@ class SitemapServiceTest {
 
         assertThat(xml).doesNotContain("<lastmod>");
         assertThat(xml).contains("<loc>https://theblastbeast.test/</loc>");
+    }
+
+    @Test
+    @DisplayName("fija el lastmod de lanzamientos con el último cambio del radar")
+    void incluyeLanzamientosConLastmodDelRadar() {
+        Release release = new Release();
+        release.setSlug("metallica-the-forge-of-fury-2027");
+        release.setReleaseDate(LocalDate.parse("2027-03-05"));
+        release.setUpdatedAt(OffsetDateTime.parse("2026-11-12T08:30:00Z"));
+        release.setHidden(false);
+
+        when(articleRepository.findAllByStatusWithCover(ArticleStatus.PUBLISHED))
+                .thenReturn(List.of());
+        when(bandRepository.findAll(any(Sort.class))).thenReturn(List.of());
+        when(releaseRepository.findTopByHiddenFalseOrderByUpdatedAtDesc())
+                .thenReturn(Optional.of(release));
+        when(mediaService.toSummaryMap(any())).thenReturn(Map.of());
+
+        String xml = sitemapService.build();
+
+        assertThat(xml).contains("<loc>https://theblastbeast.test/lanzamientos</loc>");
+        assertThat(xml).contains("<lastmod>2026-11-12T08:30:00Z</lastmod>");
     }
 
     @Test
@@ -176,7 +198,6 @@ class SitemapServiceTest {
 
         when(articleRepository.findAllByStatusWithCover(ArticleStatus.PUBLISHED))
                 .thenReturn(List.of());
-        when(categoryRepository.findAll(any(Sort.class))).thenReturn(List.of());
         when(bandRepository.findAll(any(Sort.class))).thenReturn(List.of());
         when(concertRepository.findUpcomingForSitemap(any(), any(), any()))
                 .thenReturn(List.of(concert));

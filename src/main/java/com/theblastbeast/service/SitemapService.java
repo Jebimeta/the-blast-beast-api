@@ -3,22 +3,21 @@ package com.theblastbeast.service;
 import com.theblastbeast.domain.entity.Article;
 import com.theblastbeast.domain.entity.ArticleStatus;
 import com.theblastbeast.domain.entity.Band;
-import com.theblastbeast.domain.entity.Category;
 import com.theblastbeast.domain.entity.Concert;
 import com.theblastbeast.domain.entity.ConcertStatus;
 import com.theblastbeast.domain.entity.MediaAsset;
+import com.theblastbeast.domain.entity.Release;
 import com.theblastbeast.domain.vo.MediaAssetKind;
 import com.theblastbeast.domain.vo.MediaSummary;
 import com.theblastbeast.domain.vo.MediaVariant;
 import com.theblastbeast.properties.SiteProperties;
 import com.theblastbeast.repository.ArticleRepository;
 import com.theblastbeast.repository.BandRepository;
-import com.theblastbeast.repository.CategoryRepository;
 import com.theblastbeast.repository.ConcertRepository;
+import com.theblastbeast.repository.ReleaseRepository;
 import com.theblastbeast.util.XmlSupport;
 import java.time.Clock;
 import java.time.OffsetDateTime;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -47,9 +46,9 @@ public class SitemapService {
             List.of(ConcertStatus.CANCELLED, ConcertStatus.ARCHIVED);
 
     private final ArticleRepository articleRepository;
-    private final CategoryRepository categoryRepository;
     private final BandRepository bandRepository;
     private final ConcertRepository concertRepository;
+    private final ReleaseRepository releaseRepository;
     private final MediaService mediaService;
     private final SiteProperties siteProperties;
     private final Clock clock;
@@ -60,8 +59,6 @@ public class SitemapService {
         String base = baseUrl();
 
         List<Article> articles = articleRepository.findAllByStatusWithCover(ArticleStatus.PUBLISHED);
-        List<Category> categories = categoryRepository.findAll(
-                Sort.by("sortOrder").ascending().and(Sort.by("name").ascending()));
         List<Band> bands = bandRepository.findAll(Sort.by("name").ascending());
         List<Concert> concerts = concertRepository.findUpcomingForSitemap(
                 EXCLUDED_CONCERTS, OffsetDateTime.now(clock),
@@ -86,7 +83,11 @@ public class SitemapService {
                 .max(OffsetDateTime::compareTo)
                 .map(XmlSupport::lastmod)
                 .orElse(null);
-        Map<Long, OffsetDateTime> categoryUpdates = categoryUpdates(articles);
+        String releasesLatest = releaseRepository.findTopByHiddenFalseOrderByUpdatedAtDesc()
+                .map(Release::getUpdatedAt)
+                .filter(Objects::nonNull)
+                .map(XmlSupport::lastmod)
+                .orElse(null);
 
         StringBuilder xml = new StringBuilder(4096);
         xml.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
@@ -95,16 +96,13 @@ public class SitemapService {
 
         appendUrl(xml, base + "/", latest, "hourly", "1.0", null);
         appendUrl(xml, base + "/articulos", latest, "daily", "0.8", null);
+        appendUrl(xml, base + "/lanzamientos", releasesLatest, "daily", "0.8", null);
         appendUrl(xml, base + "/agenda", agendaLatest, "daily", "0.7", null);
         appendUrl(xml, base + "/sobre", null, "monthly", "0.4", null);
         appendUrl(xml, base + "/contacto", null, "monthly", "0.3", null);
         appendUrl(xml, base + "/privacidad", null, "monthly", "0.2", null);
         appendUrl(xml, base + "/aviso-legal", null, "monthly", "0.2", null);
 
-        for (Category category : categories) {
-            appendUrl(xml, base + "/categorias/" + category.getSlug(),
-                    XmlSupport.lastmod(categoryUpdates.get(category.getId())), "daily", "0.6", null);
-        }
         for (Band band : bands) {
             appendUrl(xml, base + "/bandas/" + band.getSlug(), null, "weekly", "0.5", null);
         }
@@ -119,19 +117,6 @@ public class SitemapService {
         log.debug("END - SitemapService -> build() - {} artículos, {} conciertos",
                 articles.size(), concerts.size());
         return xml.toString();
-    }
-
-    private Map<Long, OffsetDateTime> categoryUpdates(List<Article> articles) {
-        Map<Long, OffsetDateTime> updates = new HashMap<>();
-        for (Article article : articles) {
-            if (article.getUpdatedAt() == null || article.getCategory() == null) {
-                continue;
-            }
-            Long categoryId = article.getCategory().getId();
-            updates.merge(categoryId, article.getUpdatedAt(),
-                    (current, candidate) -> candidate.isAfter(current) ? candidate : current);
-        }
-        return updates;
     }
 
     private void appendUrl(StringBuilder xml, String loc, String lastmod,

@@ -5,8 +5,6 @@ import com.theblastbeast.domain.entity.ReleaseKind;
 import com.theblastbeast.domain.vo.ReleaseFacet;
 import com.theblastbeast.domain.vo.ReleasePage;
 import com.theblastbeast.domain.vo.ReleaseType;
-import com.theblastbeast.exception.BusinessException;
-import com.theblastbeast.exception.ErrorCode;
 import com.theblastbeast.mapper.ReleaseMapper;
 import com.theblastbeast.properties.SiteProperties;
 import com.theblastbeast.repository.ReleaseRepository;
@@ -17,10 +15,8 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
-import java.time.YearMonth;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
-import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -38,7 +34,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 /**
- * Radar de lanzamientos: listado público por mes y calendario iCalendar.
+ * Radar de lanzamientos: listado público completo y calendario iCalendar.
  *
  * <p>El radar es editorial: la redacción decide qué entra y cuándo. Así se
  * evitan fechas incompletas o duplicadas de agregadores externos.
@@ -63,11 +59,8 @@ public class ReleaseService {
     private final Clock clock;
 
     @Transactional(readOnly = true)
-    public ReleasePage list(String month, String genre, ReleaseType type, Integer page, Integer size) {
-        log.debug("INIT - ReleaseService -> list() - month={}, genre={}, type={}", month, genre, type);
-        YearMonth selected = parseMonth(month);
-        LocalDate from = selected.atDay(1);
-        LocalDate to = selected.atEndOfMonth();
+    public ReleasePage list(String genre, ReleaseType type, Integer page, Integer size) {
+        log.debug("INIT - ReleaseService -> list() - genre={}, type={}", genre, type);
         int safePage = page == null ? 0 : Math.max(page, 0);
         int safeSize = size == null
                 ? DEFAULT_PAGE_SIZE
@@ -78,7 +71,6 @@ public class ReleaseService {
         Specification<Release> specification = (root, query, builder) -> {
             List<Predicate> predicates = new ArrayList<>();
             predicates.add(builder.isFalse(root.get("hidden")));
-            predicates.add(builder.between(root.get("releaseDate"), from, to));
             if (genreSlug != null) {
                 predicates.add(builder.equal(root.get("genreSlug"), genreSlug));
             }
@@ -92,8 +84,8 @@ public class ReleaseService {
                 PageRequest.of(safePage, safeSize,
                         Sort.by("releaseDate").ascending().and(Sort.by("title").ascending())));
 
-        List<Release> monthReleases = releaseRepository
-                .findByHiddenFalseAndReleaseDateBetweenOrderByReleaseDateAscTitleAsc(from, to);
+        List<Release> visibleReleases = releaseRepository
+                .findByHiddenFalseOrderByReleaseDateAscTitleAsc();
 
         ReleasePage response = new ReleasePage();
         response.setContent(result.getContent().stream().map(releaseMapper::toSummary).toList());
@@ -103,9 +95,8 @@ public class ReleaseService {
         response.setTotalPages(result.getTotalPages());
         response.setFirst(result.isFirst());
         response.setLast(result.isLast());
-        response.setMonth(selected.toString());
-        response.setGenres(genreFacets(monthReleases));
-        response.setTypes(typeFacets(monthReleases));
+        response.setGenres(genreFacets(visibleReleases));
+        response.setTypes(typeFacets(visibleReleases));
 
         log.debug("END - ReleaseService -> list() - {} lanzamientos", result.getNumberOfElements());
         return response;
@@ -201,18 +192,6 @@ public class ReleaseService {
             facets.add(facet);
         }
         return facets;
-    }
-
-    private YearMonth parseMonth(String month) {
-        if (!StringUtils.hasText(month)) {
-            return YearMonth.now(clock);
-        }
-        try {
-            return YearMonth.parse(month.trim());
-        } catch (DateTimeParseException exception) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR,
-                    "El mes debe tener el formato YYYY-MM");
-        }
     }
 
     private String summary(Release release) {

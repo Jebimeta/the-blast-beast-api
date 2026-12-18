@@ -1,7 +1,8 @@
 # M4 — Calidad: integración real, e2e, accesibilidad y rendimiento
 
-> Estado: implementado y verificado en ejecución el 2026-11-11. Este documento describe
-> lo que hay construido, no lo que se planea.
+> Estado: actualizado el 2026-12-18; tests unitarios, integración y e2e verificados tras la
+> reorganización del portal. Las mediciones de Lighthouse son anteriores a ese cambio y no
+> se han repetido. Este documento describe lo que hay construido, no lo que se planea.
 
 ## Alcance
 
@@ -12,7 +13,7 @@ en CI, así que una regresión rompe el build.
 
 | Pieza | Herramienta | Criterio |
 |---|---|---|
-| Integración backend | Testcontainers + Failsafe | PostgreSQL 17 real, 76 tests |
+| Integración backend | Testcontainers + Failsafe | PostgreSQL 17 real, 75 tests |
 | Cobertura | JaCoCo | Líneas de `com.theblastbeast.service` ≥ 70 % |
 | E2E | Playwright | 32 tests sobre el stack completo |
 | Accesibilidad | `@axe-core/playwright` | WCAG 2.1 AA, 0 violaciones |
@@ -38,7 +39,7 @@ regression` y monitorización de producción. Eso pertenece a M5.
 - **Utilidades de siembra.** `seedUser`, `seedCategory`, `seedBand`, `seedTag`,
   `seedArticle`, `loginAsAdmin` y `refreshCookie` evitan repetir *setup* en cada test.
 
-Distribución de los 76 tests de integración:
+Distribución de los 75 tests de integración:
 
 | Clase | Tests | Qué cubre |
 |---|---|---|
@@ -49,12 +50,12 @@ Distribución de los 76 tests de integración:
 | `AdminTaxonomyIT` | 6 | Categorías, bandas y etiquetas |
 | `AdminArticleCoverIT` | 8 | Subida multipart, variantes WebP, reemplazo, metadatos, borrado conjunto y publicación con portada |
 | `AdminPressContactsIT` | 1 | CSV de contactos autenticado y 401 sin sesión |
-| `ReleaseIT` | 5 | Radar de lanzamientos: CRUD y listado público |
+| `ReleaseIT` | 5 | Lanzamientos: listado público completo sin filtro mensual con facetas y paginación, calendario ICS, CRUD y validaciones |
 | `CorsIT` | 4 | Preflight y peticiones reales desde el origen del sitio y desde uno ajeno |
-| `SeoIT` | 4 | Sitemap, robots, feeds y cabeceras de caché |
+| `SeoIT` | 3 | Sitemap (con `/lanzamientos` y sin `/categorias/*`), robots y feed global con HTML completo y ETag |
 | `ConcertImportIT` | 1 | Importación de eventos de Ticketmaster |
 
-Los unitarios (103, Surefire) siguen cubriendo la lógica pura de servicios, mappers,
+Los unitarios (90, Surefire) siguen cubriendo la lógica pura de servicios, mappers,
 controladores y propiedades con Mockito. `mvn clean verify` encadena ambas fases: Surefire en `test`,
 Failsafe en `verify`.
 
@@ -75,8 +76,8 @@ donde una regla global se diluiría entre mappers y VOs generados.
 
 | Métrica (servicios) | Valor |
 |---|---|
-| Líneas | **1522 / 1639 = 92,9 %** |
-| Ramas | 386 / 543 = 71,1 % |
+| Líneas | **1560 / 1675 = 93,1 %** |
+| Ramas | 400 / 561 = 71,3 % |
 
 El informe HTML queda en `target/site/jacoco/index.html` y CI publica el `.exec`, el XML y
 los reportes de Surefire/Failsafe como artefactos.
@@ -89,9 +90,9 @@ permite apuntar a otro entorno.
 
 | Spec | Tests | Contenido |
 |---|---|---|
-| `e2e/public.spec.ts` | 13 | Portada, detalle, archivo, búsqueda, agenda, 404 real, estáticas, sitemap/robots/feed |
-| `e2e/admin.spec.ts` | 6 | Login obligatorio, ciclo crear→clasificar a mano→publicar→verificar→borrar, CRUD del radar, filtros, contactos de prensa y agenda editorial |
-| `e2e/a11y.spec.ts` | 13 | axe sobre páginas públicas, login y panel autenticado (la biblioteca de medios ya no existe) |
+| `e2e/public.spec.ts` | 14 | Portada y navegación estática, cinta, volver arriba, detalle, Noticias con todos los artículos publicados sin filtro por categoría, redirects heredados (`/categorias/*`, `/radar`), Lanzamientos (tabla, filtros, paginación, estados e ICS), búsqueda, agenda, 404 real, 404 con buscador/aleatorio, estáticas, sitemap/robots/feed global y `301` de feeds antiguos |
+| `e2e/admin.spec.ts` | 6 | Login obligatorio, ciclo crear→clasificar a mano→publicar→verificar→borrar, CRUD del radar y aparición en Lanzamientos, filtros, contactos de prensa y agenda editorial |
+| `e2e/a11y.spec.ts` | 12 | axe sobre 11 páginas públicas (incluidas Noticias y Lanzamientos), login y panel autenticado |
 
 Detalles que hacen la suite fiable:
 
@@ -130,7 +131,7 @@ También se mantienen el enlace "Saltar al contenido", los landmarks (`header`, 
 ## Rendimiento con Lighthouse
 
 `lighthouserc.cjs` mide en móvil (`formFactor: mobile`, 412×823, DPR 1.75) con throttling
-simulado, sobre cuatro URLs: portada, archivo, detalle y `/sobre`.
+simulado, sobre cuatro URLs: portada, Noticias (`/articulos`), detalle y `/sobre`.
 
 | Categoría | Umbral |
 |---|---|
@@ -139,12 +140,13 @@ simulado, sobre cuatro URLs: portada, archivo, detalle y `/sobre`.
 | Buenas prácticas | 0,90 |
 | SEO | 0,95 |
 
-**Tres pasadas por URL y mediana.** Lighthouse tiene una varianza enorme entre
+**Cinco pasadas por URL y mediana.** Lighthouse tiene una varianza enorme entre
 ejecuciones (arranque en frío de SSR, JIT de la API, cachés vacías): la misma portada
-puede dar 0,73 y 0,97 seguidas. Con `numberOfRuns: 3` y `aggregationMethod: 'median'` el
+puede dar 0,73 y 0,97 seguidas. Con `numberOfRuns: 5` y `aggregationMethod: 'median'` el
 resultado no lo decide un pico puntual, pero una regresión real sigue suspendiendo.
 
-Mediana de la última ejecución completa:
+Mediana de la última ejecución completa (medida antes de la reorganización de diciembre de
+2026; no se ha repetido después):
 
 | URL | Performance | A11y | Buenas prácticas | SEO |
 |---|---|---|---|---|
@@ -153,9 +155,13 @@ Mediana de la última ejecución completa:
 | `/articulos/metallica-anuncia-gira-europea-2027` | 0,96 | 1,00 | 1,00 | 1,00 |
 | `/sobre` | 0,96 | 1,00 | 1,00 | 1,00 |
 
+Las cifras son anteriores a la nueva tabla de Lanzamientos, a Noticias sin filtro por
+categoría y a la navegación estática; conviene repetir `npm run lighthouse` para
+actualizarlas.
+
 ### Lo que costó llegar ahí
 
-Dos problemas reales, no cosméticos:
+Tres problemas reales, no cosméticos:
 
 **1. El transfer cache no se reutilizaba.** El SSR llamaba a la API por
 `http://api:8080` y el navegador por rutas relativas, así que las claves de
@@ -180,10 +186,11 @@ y Angular excluye del transfer cache las respuestas con `Cache-Control` no cache
 El filtro corre con `Ordered.HIGHEST_PRECEDENCE + 10` para escribir antes de que Spring
 Security fije sus cabeceras, y `SecurityConfig` desactiva su `cacheControl` por defecto.
 
-**3. `/sobre` bloqueaba la hidratación.** Como página prerenderizada no tiene transfer
-cache y el inicializador esperaba a las categorías. Ahora espera en SSR (para que la
-navegación vaya en el HTML) y no bloquea en navegador: la barra se rellena cuando llega
-la respuesta.
+**3. La navegación ya no depende de la API.** El antiguo `CategoryStore` esperaba a que
+cargaran las categorías para pintar el menú y podía bloquear la hidratación de páginas
+prerenderizadas como `/sobre`. Al simplificar la arquitectura se eliminó: el header se
+renderiza con la navegación estática (Inicio · Noticias · Lanzamientos · Agenda), el build
+no consulta la API y ningún inicializador bloquea la hidratación.
 
 ### Nota sobre Chrome en Windows
 

@@ -42,7 +42,7 @@ properties/   -> @ConfigurationProperties tipadas y validadas
 | GET | `/api/v1/articles/featured` | Cinco noticias destacadas |
 | GET | `/api/v1/articles/{slug}` | Detalle; `404` si no existe o es borrador, `410` si está archivado |
 | GET | `/api/v1/articles/random` | Noticia publicada aleatoria para el 404 |
-| GET | `/api/v1/releases?month=` | Lanzamientos del mes con facetas de género y formato |
+| GET | `/api/v1/releases?genre=&type=&page=&size=` | Todos los lanzamientos visibles ordenados por fecha, con facetas globales de género y tipo y paginación |
 | GET | `/api/v1/releases/calendar.ics` | Calendario iCalendar de los próximos meses |
 | GET | `/api/v1/categories` | Categorías con número de artículos publicados |
 | GET | `/api/v1/bands/{slug}` | Banda con sus noticias publicadas |
@@ -111,7 +111,7 @@ banda, el sello o la promotora.
 
 | Método | Ruta | Descripción |
 |---|---|---|
-| GET | `/api/v1/releases?month=YYYY-MM&genre=&type=` | Listado del mes con facetas y paginación |
+| GET | `/api/v1/releases?genre=&type=&page=&size=` | Listado completo de lanzamientos visibles con facetas globales y paginación (sin filtro mensual) |
 | GET | `/api/v1/releases/calendar.ics?months=6` | `.ics` con los lanzamientos visibles |
 | GET | `/api/v1/admin/releases?q=&month=` | Listado editorial completo |
 | POST | `/api/v1/admin/releases` | Crear lanzamiento |
@@ -121,8 +121,10 @@ banda, el sello o la promotora.
 El modelo guarda título, artista, banda opcional, tipo (`album`, `ep`, `single`, `live`,
 `compilation`), fecha, género, sello, enlace de escucha, nota, destacado y oculto. El slug se
 genera con artista, título y año; los enlaces de escucha deben empezar por `http(s)://`.
-Los lanzamientos ocultos no aparecen en la API pública ni en el `.ics`. La sección pública
-del portal está oculta hasta su lanzamiento; la API y el CRUD editorial siguen operativos.
+Los lanzamientos ocultos no aparecen en la API pública ni en el `.ics`. La API pública
+devuelve todos los visibles ordenados por fecha y título (ampliable por `genre`, `type`,
+`page` 0-based y `size`, 50 por defecto y máximo 100); la web los publica en la tabla completa
+de `/lanzamientos` con filtros y paginación, y `/radar` redirige allí.
 
 ## Agenda de conciertos
 
@@ -163,16 +165,17 @@ Recursos XML públicos en la raíz del dominio, servidos por la API y publicados
 |---|---|---|
 | GET | `/sitemap.xml` | URLs indexables con `lastmod` e imagen `hero` |
 | GET | `/robots.txt` | Rastrea el portal, bloquea `/admin` y `/api/` |
-| GET | `/feed.xml` | RSS 2.0 global, últimos 30 artículos |
-| GET | `/categorias/{slug}/feed.xml` | RSS 2.0 de una categoría |
+| GET | `/feed.xml` | RSS 2.0 global, últimos 30 artículos publicados |
 
-- El sitemap incluye portada, archivo, categorías, bandas y artículos `PUBLISHED`; las
-  URLs son absolutas a partir de `SITE_BASE_URL`.
-- Los feeds llevan el HTML completo y saneado en `content:encoded`, autor, categoría y la
-  variante `hero` en `media:content`.
-- Todas las secciones, incluida «Noticias», filtran por la categoría del artículo; su feed
-  aplica el mismo criterio para no divergir del listado público.
-- Sitemap y feeds responden con `ETag` y `304 Not Modified`; `robots.txt` se genera con el
+- El sitemap incluye portada, Noticias (`/articulos`), Lanzamientos (`/lanzamientos`), agenda
+  (con `lastmod` de los conciertos próximos visibles), páginas estáticas, bandas y artículos
+  `PUBLISHED`; las URLs son absolutas a partir de `SITE_BASE_URL` y no incluye
+  `/categorias/*`.
+- El feed global incluye los últimos 30 artículos publicados de todas las categorías, con el
+  HTML completo y saneado en `content:encoded`, autor, categoría y la variante `hero` en
+  `media:content`. No hay feeds por categoría: Caddy responde `301` de
+  `/categorias/{slug}/feed.xml` a `/feed.xml`.
+- Sitemap y feed responden con `ETag` y `304 Not Modified`; `robots.txt` se genera con el
   origen público real.
 - Caddy enruta estas rutas a la API antes del catch-all del frontend.
 
@@ -189,7 +192,7 @@ con usuario y contraseña `blastbeast`.
 # Solo esquema
 ./mvnw spring-boot:run -Dspring-boot.run.profiles=local
 
-# Esquema + contenido de ejemplo (8 noticias, 4 categorías, bandas, etiquetas y radar)
+# Esquema + contenido de ejemplo (8 noticias, 4 categorías, bandas, etiquetas, lanzamientos y agenda demo)
 ./mvnw spring-boot:run -Dspring-boot.run.profiles=dev
 ```
 
@@ -220,9 +223,10 @@ export DB_PASSWORD=blastbeast
 - Swagger UI: http://localhost:8080/swagger-ui.html
 - Health: http://localhost:8080/actuator/health
 
-Flyway aplica las migraciones `V1`–`V3` en el primer arranque: 16 tablas de dominio,
-`flyway_schema_history`, extensión `pg_trgm` y búsqueda full-text en español sobre
-`articles.search_vector`. No hay `ddl-auto: update`.
+Flyway aplica las migraciones `V1`–`V4` en el primer arranque: 16 tablas de dominio,
+`flyway_schema_history`, extensión `pg_trgm`, búsqueda full-text en español sobre
+`articles.search_vector` y las cuatro categorías base que usa el editor. No hay
+`ddl-auto: update`.
 
 ## Tests
 
@@ -230,18 +234,19 @@ Flyway aplica las migraciones `V1`–`V3` en el primer arranque: 16 tablas de do
 ./mvnw verify
 ```
 
-**Tests unitarios** (Surefire, sin base de datos): 103 tests con JUnit 5, AssertJ y Mockito
+**Tests unitarios** (Surefire, sin base de datos): 90 tests con JUnit 5, AssertJ y Mockito
 sobre servicios, mappers y controladores.
 
-**Tests de integración** (Failsafe, PostgreSQL real): 76 tests en `src/test/java/com/theblastbeast/it`
+**Tests de integración** (Failsafe, PostgreSQL real): 75 tests en `src/test/java/com/theblastbeast/it`
 que arrancan un contenedor `postgres:17-alpine` con Testcontainers, aplican Flyway y prueban
 la API completa vía HTTP: lectura pública, autenticación y rotación de refrescos, cambio de
 contraseña y bloqueo por intentos, CRUD editorial con revisiones, taxonomía, medios con
-variantes WebP, radar de lanzamientos, agenda, resumen social y sitemap/robots/feeds.
+variantes WebP, lanzamientos (incluido el listado público completo sin mes), agenda, resumen
+social y sitemap/robots/feed global.
 
 **Cobertura** (JaCoCo): el build falla si la cobertura de líneas de
 `com.theblastbeast.service` baja del 70 %. El informe se genera en `target/site/jacoco/`.
-Cobertura actual: **92,2 % de líneas** y 67,4 % de ramas.
+Cobertura actual: **93,1 % de líneas** (1560/1675) y 71,3 % de ramas (400/561).
 
 > Los tests de integración necesitan Docker en marcha. En CI, `ubuntu-latest` ya lo incluye.
 > Un único contenedor `postgres:17-alpine` se reutiliza durante toda la ejecución; entre

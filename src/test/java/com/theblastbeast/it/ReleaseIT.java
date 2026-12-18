@@ -54,35 +54,47 @@ class ReleaseIT extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("el listado público filtra por mes, género y tipo")
+    @DisplayName("el listado público reúne todos los lanzamientos visibles y filtra por género y tipo")
     void listadoPublicoConFacetas() {
-        ReleasePage page = list("/api/v1/releases?month=" + currentMonth);
+        ReleasePage page = list("/api/v1/releases");
 
-        assertThat(page.getMonth()).isEqualTo(currentMonth.toString());
-        assertThat(page.getTotalElements()).isEqualTo(2);
+        assertThat(page.getTotalElements()).isEqualTo(3);
         assertThat(page.getContent()).extracting("slug")
-                .containsExactly("metallica-forge", "gojira-silent-tide");
+                .containsExactly("metallica-forge", "gojira-silent-tide", "judas-shield");
         assertThat(page.getGenres()).extracting(ReleaseFacet::getValue)
-                .containsExactlyInAnyOrder("thrash-metal", "progressive-metal");
+                .containsExactlyInAnyOrder("thrash-metal", "progressive-metal", "heavy-metal");
         assertThat(page.getTypes()).extracting(ReleaseFacet::getValue)
                 .containsExactlyInAnyOrder("album", "single");
 
-        ReleasePage filtered = list("/api/v1/releases?month=" + currentMonth
-                + "&genre=thrash-metal&type=album");
+        ReleasePage filtered = list("/api/v1/releases?genre=thrash-metal&type=album");
         assertThat(filtered.getTotalElements()).isEqualTo(1);
         assertThat(filtered.getContent().get(0).getTitle()).isEqualTo("The Forge of Fury");
         assertThat(filtered.getContent().get(0).getType()).isEqualTo(ReleaseType.ALBUM);
         assertThat(filtered.getContent().get(0).getBand().getSlug()).isEqualTo("metallica");
+        assertThat(filtered.getGenres()).extracting(ReleaseFacet::getValue)
+                .containsExactlyInAnyOrder("thrash-metal", "progressive-metal", "heavy-metal");
+        assertThat(filtered.getTypes()).extracting(ReleaseFacet::getValue)
+                .containsExactlyInAnyOrder("album", "single");
     }
 
     @Test
-    @DisplayName("un mes con formato inválido devuelve 400")
-    void mesInvalido() {
-        ResponseEntity<ProblemDetail> response = rest.getForEntity(
-                "/api/v1/releases?month=2026-13", ProblemDetail.class);
+    @DisplayName("el listado completo pagina por fecha y omite los lanzamientos ocultos")
+    void listadoCompletoPaginado() {
+        ReleasePage first = list("/api/v1/releases?page=0&size=2");
+        assertThat(first.getContent()).extracting("slug")
+                .containsExactly("metallica-forge", "gojira-silent-tide");
+        assertThat(first.getPage()).isZero();
+        assertThat(first.getSize()).isEqualTo(2);
+        assertThat(first.getTotalElements()).isEqualTo(3);
+        assertThat(first.getTotalPages()).isEqualTo(2);
+        assertThat(first.getFirst()).isTrue();
+        assertThat(first.getLast()).isFalse();
 
-        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
-        assertThat(response.getBody().getProperties()).containsEntry("code", "GEN-001");
+        ReleasePage second = list("/api/v1/releases?page=1&size=2");
+        assertThat(second.getContent()).extracting("slug")
+                .containsExactly("judas-shield");
+        assertThat(second.getFirst()).isFalse();
+        assertThat(second.getLast()).isTrue();
     }
 
     @Test

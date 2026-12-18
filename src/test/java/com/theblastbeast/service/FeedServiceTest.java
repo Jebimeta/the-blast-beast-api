@@ -1,7 +1,6 @@
 package com.theblastbeast.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
@@ -14,15 +13,11 @@ import com.theblastbeast.domain.entity.User;
 import com.theblastbeast.domain.vo.MediaAssetKind;
 import com.theblastbeast.domain.vo.MediaSummary;
 import com.theblastbeast.domain.vo.MediaVariant;
-import com.theblastbeast.exception.BusinessException;
-import com.theblastbeast.exception.ErrorCode;
 import com.theblastbeast.properties.SiteProperties;
 import com.theblastbeast.repository.ArticleRepository;
-import com.theblastbeast.repository.CategoryRepository;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -41,21 +36,16 @@ class FeedServiceTest {
     private ArticleRepository articleRepository;
 
     @Mock
-    private CategoryRepository categoryRepository;
-
-    @Mock
     private MediaService mediaService;
 
     private FeedService feedService;
     private Article article;
-    private Category category;
 
     @BeforeEach
     void setUp() {
-        feedService = new FeedService(
-                articleRepository, categoryRepository, mediaService, PROPERTIES);
+        feedService = new FeedService(articleRepository, mediaService, PROPERTIES);
 
-        category = new Category();
+        Category category = new Category();
         category.setId(1L);
         category.setSlug("noticias");
         category.setName("Noticias");
@@ -78,7 +68,7 @@ class FeedServiceTest {
     }
 
     @Test
-    @DisplayName("genera RSS 2.0 con contenido completo, autor y portada hero")
+    @DisplayName("genera RSS 2.0 con contenido completo, autor, categoría y portada hero")
     void generaFeedGlobal() {
         MediaAsset cover = new MediaAsset();
         cover.setId(5L);
@@ -112,50 +102,5 @@ class FeedServiceTest {
                 + " medium=\"image\" type=\"image/webp\" width=\"1600\" height=\"1000\"/>");
         assertThat(xml).contains("<atom:link href=\"https://theblastbeast.test/feed.xml\""
                 + " rel=\"self\" type=\"application/rss+xml\"/>");
-    }
-
-    @Test
-    @DisplayName("el feed de Noticias filtra por su categoría, como el resto")
-    void generaFeedDeNoticias() {
-        when(categoryRepository.findBySlug("noticias")).thenReturn(Optional.of(category));
-        when(articleRepository.findPageByCategorySlugAndStatus(
-                eq("noticias"), eq(ArticleStatus.PUBLISHED), any(Pageable.class)))
-                .thenReturn(List.of(article));
-        when(mediaService.toSummaryMap(any())).thenReturn(Map.of());
-
-        String xml = feedService.categoryFeed("noticias");
-
-        assertThat(xml).contains("<title>The Blast Beast — Noticias</title>");
-        assertThat(xml).contains("<link>https://theblastbeast.test/categorias/noticias</link>");
-        assertThat(xml).contains("<atom:link href=\"https://theblastbeast.test/categorias/noticias/feed.xml\"");
-    }
-
-    @Test
-    @DisplayName("el resto de categorías filtra por su sección")
-    void generaFeedDeCategoria() {
-        category.setSlug("conciertos");
-        category.setName("Conciertos");
-        when(categoryRepository.findBySlug("conciertos")).thenReturn(Optional.of(category));
-        when(articleRepository.findPageByCategorySlugAndStatus(
-                eq("conciertos"), eq(ArticleStatus.PUBLISHED), any(Pageable.class)))
-                .thenReturn(List.of(article));
-        when(mediaService.toSummaryMap(any())).thenReturn(Map.of());
-
-        String xml = feedService.categoryFeed("conciertos");
-
-        assertThat(xml).contains("<title>The Blast Beast — Conciertos</title>");
-        assertThat(xml).contains("<link>https://theblastbeast.test/categorias/conciertos</link>");
-        assertThat(xml).contains("<atom:link href=\"https://theblastbeast.test/categorias/conciertos/feed.xml\"");
-    }
-
-    @Test
-    @DisplayName("una categoría desconocida responde con CATEGORY_NOT_FOUND")
-    void categoriaDesconocidaLanzaError() {
-        when(categoryRepository.findBySlug("inexistente")).thenReturn(Optional.empty());
-
-        assertThatThrownBy(() -> feedService.categoryFeed("inexistente"))
-                .isInstanceOf(BusinessException.class)
-                .extracting(exception -> ((BusinessException) exception).getErrorCode())
-                .isEqualTo(ErrorCode.CATEGORY_NOT_FOUND);
     }
 }

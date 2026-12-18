@@ -34,7 +34,9 @@ Internet
  Caddy  ──────────────►  web:4000   (SSR Angular)
    │                         │
    │  /api/*, /media/*       │ API_BASE_URL=http://api:8080
-   │  /sitemap.xml           ▼
+   │  /sitemap.xml, /robots.txt, /feed.xml
+   │  (y 301 de /categorias/*/feed.xml a /feed.xml)
+   │                         ▼
    └──────────────────►  api:8080
                              │
                              ▼
@@ -74,9 +76,9 @@ Caddy), logs `json-file` rotados (10 MB × 5), healthchecks, `init: true`,
 
 ### `SITE_BASE_URL` en la imagen web
 
-Las páginas `/sobre`, `/contacto` y `/privacidad` se prerenderizan en tiempo de build.
-Por eso el `SITE_BASE_URL` que recibe el `Dockerfile` como `ARG` debe ser el dominio
-público, no `localhost`. La workflow web lo pasa así:
+Las páginas `/sobre`, `/contacto`, `/privacidad` y `/aviso-legal` se prerenderizan en tiempo
+de build. Por eso el `SITE_BASE_URL` que recibe el `Dockerfile` como `ARG` debe ser el
+dominio público, no `localhost`. La workflow web lo pasa así:
 
 ```yaml
 build-args: |
@@ -424,10 +426,13 @@ Después del primer despliegue real:
 
 1. Crear la propiedad de dominio en Search Console y verificarla por DNS TXT.
 2. Enviar `https://<dominio>/sitemap.xml`.
-3. Comprobar `robots.txt`, canonical, Open Graph y JSON-LD en la portada y en un detalle.
+3. Comprobar `robots.txt`, canonical, Open Graph y JSON-LD en la portada, un detalle,
+   Noticias (`/articulos`) y Lanzamientos (`/lanzamientos`); el sitemap no debe incluir
+   URLs `/categorias/*` y `/categorias/*/feed.xml` debe responder `301` a `/feed.xml`.
 4. Revisar que las URLs prerenderizadas (`/sobre`, `/contacto`, `/privacidad`,
    `/aviso-legal`) llevan el dominio correcto, no `localhost`.
-5. Solicitar indexación de la portada, la agenda y las secciones principales.
+5. Solicitar indexación de la portada, Noticias (`/articulos`), Lanzamientos
+   (`/lanzamientos`) y Agenda (`/agenda`).
 6. Configurar el monitor externo y el webhook de alertas.
 7. Ejecutar un backup manual y una restauración de prueba en el VPS real.
 8. Revisar los logs de Caddy y de la API tras las primeras visitas.
@@ -467,7 +472,9 @@ echo | openssl s_client -servername <dominio> -connect <dominio>:443 2>/dev/null
 - [ ] Paquetes de GHCR públicos o `docker login ghcr.io` en el servidor.
 - [ ] `.env.prod` generado con el dominio real y `BACKUP_AGE_RECIPIENT` configurado.
 - [ ] `SITE_BASE_URL` de GitHub Actions ajustado si el dominio no es `theblastbeast.com`.
-- [ ] Primer despliegue y verificación de TLS, sitemap, robots, feeds y categorías base.
+- [ ] Primer despliegue y verificación de TLS, sitemap (con `/lanzamientos` y sin
+      `/categorias/*`), robots, feed global (y `301` de `/categorias/*/feed.xml`) y las
+      cuatro categorías base.
 - [ ] Backup real + restauración de prueba en el VPS.
 - [ ] Monitor externo y webhook de alertas.
 - [ ] Datos legales del titular en `LEGAL_DATA` y revisión de `/aviso-legal`.

@@ -2,16 +2,12 @@ package com.theblastbeast.service;
 
 import com.theblastbeast.domain.entity.Article;
 import com.theblastbeast.domain.entity.ArticleStatus;
-import com.theblastbeast.domain.entity.Category;
 import com.theblastbeast.domain.entity.MediaAsset;
 import com.theblastbeast.domain.vo.MediaAssetKind;
 import com.theblastbeast.domain.vo.MediaSummary;
 import com.theblastbeast.domain.vo.MediaVariant;
-import com.theblastbeast.exception.BusinessException;
-import com.theblastbeast.exception.ErrorCode;
 import com.theblastbeast.properties.SiteProperties;
 import com.theblastbeast.repository.ArticleRepository;
-import com.theblastbeast.repository.CategoryRepository;
 import com.theblastbeast.util.XmlSupport;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -25,7 +21,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Genera el feed RSS 2.0 global y el de cada categoría.
+ * Genera el feed RSS 2.0 global del portal.
  *
  * <p>Incluye el HTML completo y saneado del artículo en {@code content:encoded},
  * más la variante {@code hero} de la portada en Media RSS.
@@ -37,10 +33,9 @@ public class FeedService {
 
     private static final int FEED_SIZE = 30;
     private static final String DEFAULT_DESCRIPTION =
-            "Noticias de heavy metal, lanzamientos, conciertos y entrevistas. Información de la escena sin relleno.";
+            "Noticias de heavy metal, lanzamientos y agenda de conciertos. Información de la escena sin relleno.";
 
     private final ArticleRepository articleRepository;
-    private final CategoryRepository categoryRepository;
     private final MediaService mediaService;
     private final SiteProperties siteProperties;
 
@@ -57,28 +52,6 @@ public class FeedService {
                 DEFAULT_DESCRIPTION,
                 articles);
         log.debug("END - FeedService -> globalFeed() - {} artículos", articles.size());
-        return feed;
-    }
-
-    @Transactional(readOnly = true)
-    public String categoryFeed(String slug) {
-        log.debug("INIT - FeedService -> categoryFeed() - slug={}", slug);
-        Category category = categoryRepository.findBySlug(slug)
-                .orElseThrow(() -> new BusinessException(ErrorCode.CATEGORY_NOT_FOUND));
-        String base = baseUrl();
-        PageRequest page = PageRequest.of(0, FEED_SIZE);
-        List<Article> articles = articleRepository.findPageByCategorySlugAndStatus(
-                slug, ArticleStatus.PUBLISHED, page);
-        String description = category.getDescription() == null || category.getDescription().isBlank()
-                ? DEFAULT_DESCRIPTION
-                : category.getDescription();
-        String feed = buildFeed(
-                base + "/categorias/" + category.getSlug() + "/feed.xml",
-                base + "/categorias/" + category.getSlug(),
-                siteProperties.name() + " — " + category.getName(),
-                description,
-                articles);
-        log.debug("END - FeedService -> categoryFeed() - {} artículos", articles.size());
         return feed;
     }
 

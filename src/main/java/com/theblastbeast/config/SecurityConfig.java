@@ -42,7 +42,6 @@ public class SecurityConfig {
                                 "/sitemap.xml",
                                 "/robots.txt",
                                 "/feed.xml",
-                                "/categorias/*/feed.xml",
                                 "/api/v1/ping",
                                 "/api/v1/articles",
                                 "/api/v1/articles/**",

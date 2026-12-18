@@ -17,7 +17,6 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 
 @DisplayName("SEO: sitemap, robots y feeds")
@@ -68,10 +67,11 @@ class SeoIT extends AbstractIntegrationTest {
         assertThat(response.getBody())
                 .contains("<loc>" + BASE + "/</loc>")
                 .contains("<loc>" + BASE + "/articulos/metallica-anuncia-gira</loc>")
+                .contains("<loc>" + BASE + "/lanzamientos</loc>")
                 .contains("<loc>" + BASE + "/agenda</loc>")
                 .contains("<loc>" + BASE + "/aviso-legal</loc>")
-                .contains("<loc>" + BASE + "/categorias/noticias</loc>")
                 .contains("<loc>" + BASE + "/bandas/metallica</loc>")
+                .doesNotContain("/categorias/")
                 .contains("<image:loc>" + BASE + "/media/2026/01/portada-hero.webp</image:loc>");
 
         String etag = response.getHeaders().getETag();
@@ -112,22 +112,5 @@ class SeoIT extends AbstractIntegrationTest {
                 .contains("<link>" + BASE + "/articulos/metallica-anuncia-gira</link>")
                 .contains("<content:encoded><![CDATA[<h2>Metallica anuncia gira</h2>")
                 .contains("<media:content url=\"" + BASE + "/media/2026/01/portada-hero.webp\"");
-    }
-
-    @Test
-    @DisplayName("el feed por categoría existe y el desconocido devuelve 404")
-    void feedPorCategoria() {
-        ResponseEntity<String> response = rest.getForEntity(
-                "/categorias/noticias/feed.xml", String.class);
-
-        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(response.getBody())
-                .contains("<title>The Blast Beast — Noticias</title>")
-                .contains("<title>Metallica anuncia gira</title>");
-
-        ResponseEntity<ProblemDetail> missing = rest.getForEntity(
-                "/categorias/inexistente/feed.xml", ProblemDetail.class);
-        assertThat(missing.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
-        assertThat(missing.getBody().getProperties()).containsEntry("code", "CAT-001");
     }
 }
