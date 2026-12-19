@@ -12,7 +12,8 @@ import org.springframework.data.repository.query.Param;
 public interface ReleaseRepository extends JpaRepository<Release, Long>,
         JpaSpecificationExecutor<Release> {
 
-    List<Release> findByHiddenFalseOrderByReleaseDateAscTitleAsc();
+    List<Release> findByHiddenFalseAndReleaseDateGreaterThanEqualOrderByReleaseDateAscTitleAsc(
+            LocalDate date);
 
     List<Release> findByHiddenFalseAndReleaseDateBetweenOrderByReleaseDateAscTitleAsc(
             LocalDate from, LocalDate to);

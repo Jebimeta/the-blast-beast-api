@@ -1,10 +1,10 @@
 # M4 — Calidad: integración real, e2e, accesibilidad y rendimiento
 
-> Estado: actualizado el 2026-12-18; tests unitarios, integración y e2e verificados tras la
-> reorganización del portal y el desplegable de géneros de Lanzamientos. La CI de la web
-> volvió a ejecutar Lighthouse después del cambio y superó los umbrales; las cifras detalladas
-> de abajo son de la última ejecución local anterior a la reorganización. Este documento
-> describe lo que hay construido, no lo que se planea.
+> Estado: actualizado el 2026-12-19; tests unitarios, integración y e2e verificados tras
+> acotar Lanzamientos a los vigentes desde hoy (el histórico queda en el panel editorial). La
+> CI de la web volvió a ejecutar Lighthouse después del cambio y superó los umbrales; las
+> cifras detalladas de Lighthouse son de la última ejecución local anterior a la
+> reorganización. Este documento describe lo que hay construido, no lo que se planea.
 
 ## Alcance
 
@@ -52,7 +52,7 @@ Distribución de los 75 tests de integración:
 | `AdminTaxonomyIT` | 6 | Categorías, bandas y etiquetas |
 | `AdminArticleCoverIT` | 8 | Subida multipart, variantes WebP, reemplazo, metadatos, borrado conjunto y publicación con portada |
 | `AdminPressContactsIT` | 1 | CSV de contactos autenticado y 401 sin sesión |
-| `ReleaseIT` | 5 | Lanzamientos: listado público completo sin filtro mensual con facetas canónicas y paginación, filtro por slug/etiqueta y alias heredados, calendario ICS, CRUD y validaciones (incluido género inválido `GEN-001`) |
+| `ReleaseIT` | 5 | Lanzamientos: listado público desde hoy (Europe/Madrid) con facetas canónicas, totales y paginación solo sobre vigentes; exclusión de pasados/ocultos en listado, facetas y calendario ICS; filtro por slug/etiqueta y alias heredados; CRUD editorial con histórico y validaciones (incluido género inválido `GEN-001`) |
 | `CorsIT` | 4 | Preflight y peticiones reales desde el origen del sitio y desde uno ajeno |
 | `SeoIT` | 3 | Sitemap (con `/lanzamientos` y sin `/categorias/*`), robots y feed global con HTML completo y ETag |
 | `ConcertImportIT` | 1 | Importación de eventos de Ticketmaster |
@@ -79,8 +79,8 @@ donde una regla global se diluiría entre mappers y VOs generados.
 
 | Métrica (servicios) | Valor |
 |---|---|
-| Líneas | **1620 / 1737 = 93,3 %** |
-| Ramas | 422 / 587 = 71,9 % |
+| Líneas | **1622 / 1739 = 93,3 %** |
+| Ramas | 423 / 587 = 72,1 % |
 
 El informe HTML queda en `target/site/jacoco/index.html` y CI publica el `.exec`, el XML y
 los reportes de Surefire/Failsafe como artefactos.

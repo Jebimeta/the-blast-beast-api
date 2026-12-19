@@ -8,6 +8,7 @@ import com.theblastbeast.domain.vo.ReleaseType;
 import com.theblastbeast.mapper.ReleaseMapper;
 import com.theblastbeast.properties.SiteProperties;
 import com.theblastbeast.repository.ReleaseRepository;
+import com.theblastbeast.util.MadridTime;
 import jakarta.persistence.criteria.Predicate;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -69,10 +70,12 @@ public class ReleaseService {
                 ? resolveGenreSlug(genre)
                 : null;
         ReleaseKind kind = type == null ? null : ReleaseKind.valueOf(type.name());
+        LocalDate today = MadridTime.today(clock);
 
         Specification<Release> specification = (root, query, builder) -> {
             List<Predicate> predicates = new ArrayList<>();
             predicates.add(builder.isFalse(root.get("hidden")));
+            predicates.add(builder.greaterThanOrEqualTo(root.get("releaseDate"), today));
             if (genreSlug != null) {
                 predicates.add(builder.equal(root.get("genreSlug"), genreSlug));
             }
@@ -87,7 +90,7 @@ public class ReleaseService {
                         Sort.by("releaseDate").ascending().and(Sort.by("title").ascending())));
 
         List<Release> visibleReleases = releaseRepository
-                .findByHiddenFalseOrderByReleaseDateAscTitleAsc();
+                .findByHiddenFalseAndReleaseDateGreaterThanEqualOrderByReleaseDateAscTitleAsc(today);
 
         ReleasePage response = new ReleasePage();
         response.setContent(result.getContent().stream().map(releaseMapper::toSummary).toList());
@@ -110,9 +113,9 @@ public class ReleaseService {
         int safeMonths = months == null
                 ? DEFAULT_CALENDAR_MONTHS
                 : Math.min(Math.max(months, 1), MAX_CALENDAR_MONTHS);
-        LocalDate today = LocalDate.now(clock);
-        LocalDate from = today.withDayOfMonth(1);
-        LocalDate to = from.plusMonths(safeMonths).minusDays(1);
+        LocalDate today = MadridTime.today(clock);
+        LocalDate from = today;
+        LocalDate to = today.plusMonths(safeMonths).minusDays(1);
         List<Release> releases = releaseRepository
                 .findByHiddenFalseAndReleaseDateBetweenOrderByReleaseDateAscTitleAsc(from, to);
 

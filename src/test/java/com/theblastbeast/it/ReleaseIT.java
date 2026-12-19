@@ -9,6 +9,7 @@ import com.theblastbeast.domain.vo.ReleaseAdminResponse;
 import com.theblastbeast.domain.vo.ReleaseFacet;
 import com.theblastbeast.domain.vo.ReleasePage;
 import com.theblastbeast.domain.vo.ReleaseType;
+import com.theblastbeast.util.MadridTime;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.YearMonth;
@@ -37,24 +38,26 @@ class ReleaseIT extends AbstractIntegrationTest {
         seedAdmin();
         metallica = seedBand("metallica", "Metallica");
         currentMonth = YearMonth.now(Clock.systemUTC());
-        LocalDate first = currentMonth.atDay(5);
+        LocalDate today = MadridTime.today(Clock.systemUTC());
 
         seedRelease("metallica-forge", "The Forge of Fury", "Metallica", metallica,
-                ReleaseKind.ALBUM, first, "Thrash Metal");
+                ReleaseKind.ALBUM, today, "Thrash Metal");
         seedRelease("gojira-silent-tide", "The Silent Tide", "Gojira", null,
-                ReleaseKind.SINGLE, first.plusDays(2), "Metal Progresivo");
+                ReleaseKind.SINGLE, today.plusDays(2), "Metal Progresivo");
 
         Release hidden = seedRelease("opeth-secreto", "Disco secreto", "Opeth", null,
-                ReleaseKind.ALBUM, first.plusDays(4), "Metal Progresivo");
+                ReleaseKind.ALBUM, today.plusDays(4), "Metal Progresivo");
         hidden.setHidden(true);
         releaseRepository.saveAndFlush(hidden);
 
         seedRelease("judas-shield", "Shield of the North", "Judas Priest", null,
-                ReleaseKind.ALBUM, currentMonth.plusMonths(1).atDay(3), "Heavy Metal");
+                ReleaseKind.ALBUM, today.plusDays(30), "Heavy Metal");
+        seedRelease("candlemass-past", "Ancient Dreams (Live)", "Candlemass", null,
+                ReleaseKind.LIVE, today.minusDays(1), "Doom Metal");
     }
 
     @Test
-    @DisplayName("el listado público reúne todos los lanzamientos visibles y filtra por género y tipo")
+    @DisplayName("el listado público reúne los visibles desde hoy y filtra por género y tipo")
     void listadoPublicoConFacetas() {
         ReleasePage page = list("/api/v1/releases");
 
@@ -63,6 +66,8 @@ class ReleaseIT extends AbstractIntegrationTest {
                 .containsExactly("metallica-forge", "gojira-silent-tide", "judas-shield");
         assertThat(page.getGenres()).extracting(ReleaseFacet::getValue)
                 .containsExactlyInAnyOrder("thrash-metal", "metal-progresivo", "heavy-metal");
+        assertThat(page.getGenres()).extracting(ReleaseFacet::getValue)
+                .doesNotContain("doom-metal");
         assertThat(page.getGenres()).filteredOn(facet -> "metal-progresivo".equals(facet.getValue()))
                 .singleElement()
                 .extracting(ReleaseFacet::getLabel)
@@ -91,6 +96,21 @@ class ReleaseIT extends AbstractIntegrationTest {
         ReleasePage legacySlug = list("/api/v1/releases?genre=progressive-metal");
         assertThat(legacySlug.getContent()).extracting("slug")
                 .containsExactly("gojira-silent-tide");
+
+        ReleasePage pastGenre = list("/api/v1/releases?genre=doom-metal");
+        assertThat(pastGenre.getContent()).isEmpty();
+        assertThat(pastGenre.getTotalElements()).isZero();
+        assertThat(pastGenre.getTotalPages()).isZero();
+        assertThat(pastGenre.getGenres()).extracting(ReleaseFacet::getValue)
+                .containsExactlyInAnyOrder("thrash-metal", "metal-progresivo", "heavy-metal");
+        assertThat(pastGenre.getTypes()).extracting(ReleaseFacet::getValue)
+                .containsExactlyInAnyOrder("album", "single");
+
+        ReleasePage pastType = list("/api/v1/releases?type=live");
+        assertThat(pastType.getContent()).isEmpty();
+        assertThat(pastType.getTotalElements()).isZero();
+        assertThat(pastType.getTypes()).extracting(ReleaseFacet::getValue)
+                .containsExactlyInAnyOrder("album", "single");
     }
 
     @Test
@@ -129,6 +149,9 @@ class ReleaseIT extends AbstractIntegrationTest {
         assertThat(calendar).contains("BEGIN:VEVENT");
         assertThat(calendar).contains("DTSTART;VALUE=DATE:");
         assertThat(calendar).contains("SUMMARY:Metallica — The Forge of Fury (Álbum)");
+        assertThat(calendar).contains("SUMMARY:Gojira — The Silent Tide (Single)");
+        assertThat(calendar).contains("SUMMARY:Judas Priest — Shield of the North (Álbum)");
+        assertThat(calendar).doesNotContain("Ancient Dreams");
         assertThat(calendar).doesNotContain("Disco secreto");
         assertThat(calendar).endsWith("END:VCALENDAR\r\n");
     }
@@ -137,6 +160,15 @@ class ReleaseIT extends AbstractIntegrationTest {
     @DisplayName("la redacción crea, lista, actualiza y elimina lanzamientos")
     void crudEditorial() {
         String token = loginAsAdmin();
+
+        ResponseEntity<List<ReleaseAdminResponse>> all = rest.exchange(
+                "/api/v1/admin/releases",
+                HttpMethod.GET,
+                new HttpEntity<>(jsonHeaders(token)),
+                new ParameterizedTypeReference<>() {});
+        assertThat(all.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(all.getBody()).extracting(ReleaseAdminResponse::getSlug)
+                .contains("candlemass-past", "metallica-forge", "opeth-secreto");
 
         ReleaseAdminResponse created = create(token, Map.of(
                 "title", "Decades of Silence",
@@ -183,7 +215,7 @@ class ReleaseIT extends AbstractIntegrationTest {
                 new HttpEntity<>(jsonHeaders(token)),
                 Void.class);
         assertThat(deleted.getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
-        assertThat(releaseRepository.count()).isEqualTo(4);
+        assertThat(releaseRepository.count()).isEqualTo(5);
     }
 
     @Test

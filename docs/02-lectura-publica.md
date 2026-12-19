@@ -1,6 +1,6 @@
 # M1 — Lectura pública
 
-> Estado: actualizado el 2026-12-18. Este documento describe lo que hay construido, no lo
+> Estado: actualizado el 2026-12-19. Este documento describe lo que hay construido, no lo
 > que se planea.
 
 ## Alcance
@@ -82,16 +82,19 @@ y detalle.
 
 ### `GET /api/v1/releases`
 
-Listado público completo de lanzamientos visibles (`hidden = false`), ordenado por fecha y
-título ascendentes. Acepta `genre`, `type` (`album`, `ep`, `single`, `live`, `compilation`),
-`page` 0-based y `size` (50 por defecto, máximo 100). Devuelve facetas globales de género y
-tipo calculadas sobre todos los visibles, más `totalElements`/`totalPages`. No tiene filtro
-mensual: la sección `/lanzamientos` muestra la tabla completa con un desplegable de género
-(«Todos» por defecto), la columna «Tipo» visible y paginación propia de 20 en 20. La API
-mantiene `type` y las facetas de tipo para otros clientes, pero la web no ofrece filtro de
-formato.
+Listado público de lanzamientos visibles (`hidden = false`) con fecha de hoy o posterior en
+`Europe/Madrid`, ordenado por fecha y título ascendentes. El día del lanzamiento sigue
+visible y desaparece de la tabla al día siguiente; las facetas globales de género y tipo,
+`totalElements`/`totalPages`, la paginación y los filtros se calculan solo sobre esos
+lanzamientos vigentes. El histórico (pasados y ocultos) se conserva en
+`/api/v1/admin/releases`. Acepta `genre`, `type` (`album`, `ep`, `single`, `live`,
+`compilation`), `page` 0-based y `size` (50 por defecto, máximo 100). No tiene filtro
+mensual: la sección `/lanzamientos` muestra la tabla de vigentes con un desplegable de
+género («Todos» por defecto), la columna «Tipo» visible y paginación propia de 20 en 20. La
+API mantiene `type` y las facetas de tipo para otros clientes, pero la web no ofrece filtro
+de formato.
 `GET /api/v1/releases/calendar.ics?months=6` genera el calendario iCalendar con los
-lanzamientos visibles dentro del horizonte indicado.
+lanzamientos visibles desde hoy dentro del horizonte indicado.
 
 El filtro `genre` y las facetas usan un catálogo cerrado de **16 géneros** (`ReleaseGenre`):
 
@@ -142,9 +145,10 @@ categoría, etiqueta y banda también aplican.
 - 8 noticias publicadas con cuerpo HTML, bandas y etiquetas.
 - 1 borrador y 1 archivada para probar 404 y 410.
 - 6 bandas (Metallica, Judas Priest, Opeth, Gojira, Sabaton, Nightwish) con enlaces.
-- 7 lanzamientos visibles con géneros del catálogo (`Thrash Metal`, `Metal Progresivo`,
-  `Death Metal`, `Heavy Metal` ×2, `Power Metal` y `Metal Sinfónico`) y 6 conciertos demo de
-  la agenda.
+- 7 lanzamientos vigentes (uno con fecha de hoy) y 1 ya pasado, con géneros del catálogo
+  (`Thrash Metal`, `Metal Progresivo`, `Death Metal`, `Heavy Metal` ×2, `Power Metal`,
+  `Metal Sinfónico` y `Doom Metal` en el pasado), y 6 conciertos demo de la agenda. El
+  lanzamiento pasado solo se muestra en el panel editorial.
 
 Es un script repetible (`R__`): se reejecuta cuando cambia y deja la base en el mismo estado.
 Ningún perfil de producción lo carga.
@@ -155,7 +159,7 @@ Ningún perfil de producción lo carga.
 |---|---|---|
 | `/` | `homeResolver` | destacados, últimas 6 |
 | `/articulos` | `articleListResolver` | todas las noticias publicadas, página de 9, orden fijo |
-| `/lanzamientos` | `releasesResolver` | tabla completa, desplegable de género `genero` («Todos» + 16 géneros), columna «Tipo», `pagina` 1-based (20 por página) |
+| `/lanzamientos` | `releasesResolver` | lanzamientos vigentes (hoy en adelante), desplegable de género `genero` («Todos» + 16 géneros), columna «Tipo», `pagina` 1-based (20 por página) |
 | `/articulos/:slug` | `articleDetailResolver` | detalle o `{ status: 404/410 }` |
 | `/bandas/:slug` | `bandResolver` | banda o `{ status: 404 }` |
 | `/agenda` | `agendaResolver` | agenda pública con filtros por género, ciudad, banda y fecha |
@@ -217,8 +221,9 @@ comprueban en el e2e.
 
 - `ArticleServiceTest`: 11 tests (paginación, defaults, destacados, detalle, 404/410,
   búsqueda y validación).
-- `ReleaseIT`: 5 tests de integración (listado público con facetas canónicas, filtro por
-  slug, etiqueta y alias heredados, paginación completa, calendario ICS, CRUD editorial y
+- `ReleaseIT`: 5 tests de integración (listado público desde hoy con facetas canónicas y
+  paginación, exclusión de pasados y ocultos en listado/facetas/calendario, filtro por
+  slug, etiqueta y alias heredados, calendario ICS, CRUD editorial con histórico y
   validaciones, incluido género inválido `GEN-001`).
 - `PingControllerTest`: 1 test.
 - Frontend: 18 archivos, 57 tests unitarios (Noticias, Lanzamientos con desplegable de

@@ -208,8 +208,8 @@ Notas:
 | GET | `/articles/random` | Un artículo publicado aleatorio (para el 404) |
 | GET | `/articles/{slug}` | Detalle; 404 si no existe o es borrador, 410 si archivado |
 | GET | `/categories` | Categorías con conteo de publicados (etiquetas internas/visuales) |
-| GET | `/releases` | Todos los lanzamientos visibles ordenados por fecha; filtros `genre` (slug o etiqueta del catálogo de 16 géneros), `type`, `page`, `size` (máx. 100); facetas canónicas |
-| GET | `/releases/calendar.ics` | Calendario iCalendar de los lanzamientos visibles (`months`) |
+| GET | `/releases` | Lanzamientos visibles con fecha de hoy o posterior (`Europe/Madrid`), ordenados por fecha; filtros `genre` (slug o etiqueta del catálogo de 16 géneros), `type`, `page`, `size` (máx. 100); facetas, totales y paginación solo sobre los vigentes |
+| GET | `/releases/calendar.ics` | Calendario iCalendar de los lanzamientos visibles desde hoy (`months`) |
 | GET | `/concerts` | Agenda pública; filtros de género, ciudad, banda y fecha, con paginación |
 | GET | `/concerts/facets` | Facetas globales para los filtros de la agenda |
 | GET | `/concerts/{slug}` | Detalle de concierto en la API (la web solo publica el listado `/agenda`) |
@@ -221,10 +221,12 @@ Notas:
 devuelve `content`, `page`, `size`, `totalElements`, `totalPages`, `first` y `last`.
 `category` sigue disponible en la API, pero la web ya no lo usa para separar secciones:
 `/articulos` (Noticias) reúne todos los artículos publicados y la categoría se muestra solo
-como etiqueta. Los lanzamientos ocultos no aparecen en `/releases` ni en el `.ics`; la agenda
-excluye ocultos, cancelados y archivados. El género de los lanzamientos se valida contra un
-catálogo cerrado de 16 géneros (`ReleaseGenre`), tanto al filtrar como al crear o editar desde
-el panel.
+como etiqueta. Los lanzamientos ocultos no aparecen en `/releases` ni en el `.ics`; además,
+el listado público, sus facetas, totales y paginación solo incluyen fechas de hoy en
+adelante (`Europe/Madrid`), así que un lanzamiento desaparece de la tabla al pasar su día y
+el histórico queda disponible en `/api/v1/admin/releases`. La agenda excluye ocultos,
+cancelados y archivados. El género de los lanzamientos se valida contra un catálogo cerrado
+de 16 géneros (`ReleaseGenre`), tanto al filtrar como al crear o editar desde el panel.
 
 **Redacción — diseñado para M2:**
 

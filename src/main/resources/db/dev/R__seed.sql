@@ -297,46 +297,55 @@ join tags t on t.slug = v.tag_slug
 on conflict do nothing;
 
 -- ---------------------------------------------------------------------
--- Radar de lanzamientos: mes actual y siguiente
--- Las fechas se calculan respecto a hoy para que la demo siempre tenga
--- contenido reciente, pero los slugs son estables para no duplicar filas.
+-- Radar de lanzamientos: fechas relativas a hoy
+-- La demo mantiene 7 lanzamientos vigentes (uno de hoy) y 1 ya pasado que
+-- solo debe verse en el panel editorial. Los slugs son estables para no
+-- duplicar filas.
 -- ---------------------------------------------------------------------
+with seed as (
+    select (now() at time zone 'Europe/Madrid')::date as today
+)
 insert into releases (slug, title, artist_name, band_id, type, release_date,
                       genre, genre_slug, label, listen_url, notes, featured)
 select
-    v.slug, v.title, v.artist_name, b.id, v.type, v.release_date,
+    v.slug, v.title, v.artist_name, b.id, v.type, seed.today + v.day_offset,
     v.genre, v.genre_slug, v.label, v.listen_url, v.notes, v.featured
 from (values
     ('metallica-the-forge-of-fury-2027', 'The Forge of Fury', 'Metallica', 'metallica',
-     'ALBUM', (date_trunc('month', current_date) + interval '4 days')::date,
+     'ALBUM', 4,
      'Thrash Metal', 'thrash-metal', 'Blackened Recordings', null,
      'Primer disco de estudio desde 72 Seasons.', true),
     ('opeth-the-last-will-and-testament-2027', 'The Last Will and Testament', 'Opeth', 'opeth',
-     'ALBUM', (date_trunc('month', current_date) + interval '11 days')::date,
+     'ALBUM', 11,
      'Metal Progresivo', 'metal-progresivo', 'Atomic Fire', null,
      'El regreso de Opeth al death metal progresivo.', true),
     ('gojira-the-silent-tide-single', 'The Silent Tide', 'Gojira', 'gojira',
-     'SINGLE', (date_trunc('month', current_date) + interval '2 days')::date,
+     'SINGLE', 2,
      'Death Metal', 'death-metal', 'Roadrunner Records', null,
      'Primer adelanto del próximo disco.', false),
     ('judas-priest-shield-of-the-north', 'Shield of the North', 'Judas Priest', 'judas-priest',
-     'ALBUM', (date_trunc('month', current_date) + interval '1 month' + interval '8 days')::date,
+     'ALBUM', 32,
      'Heavy Metal', 'heavy-metal', 'Columbia Records', null,
      'Sucesor de Invincible Shield, producido por Andy Sneap.', true),
     ('sabaton-legends-of-the-winter-war', 'Legends of the Winter War', 'Sabaton', 'sabaton',
-     'EP', (date_trunc('month', current_date) + interval '1 month' + interval '15 days')::date,
+     'EP', 39,
      'Power Metal', 'power-metal', 'Nuclear Blast', null,
      'Cuatro temas sobre la guerra de invierno.', false),
     ('nightwish-decades-of-silence', 'Decades of Silence', 'Nightwish', null,
-     'COMPILATION', (date_trunc('month', current_date) + interval '18 days')::date,
+     'COMPILATION', 0,
      'Metal Sinfónico', 'metal-sinfonico', 'Nuclear Blast', null,
      'Recopilatorio con dos temas inéditos de la era Floor Jansen.', false),
     ('iron-maiden-live-after-death-2027', 'Live After Death 2027', 'Iron Maiden', 'iron-maiden',
-     'LIVE', (date_trunc('month', current_date) + interval '1 month' + interval '22 days')::date,
+     'LIVE', 53,
      'Heavy Metal', 'heavy-metal', 'Parlophone', null,
-     'Grabación del regreso a los estadios europeos.', false)
-) as v(slug, title, artist_name, band_slug, type, release_date,
+     'Grabación del regreso a los estadios europeos.', false),
+    ('candlemass-ancient-dreams-live', 'Ancient Dreams (Live)', 'Candlemass', null,
+     'LIVE', -2,
+     'Doom Metal', 'doom-metal', 'Napalm Records', null,
+     'Directo de la gira de presentación de Tales of Creation.', false)
+) as v(slug, title, artist_name, band_slug, type, day_offset,
        genre, genre_slug, label, listen_url, notes, featured)
+cross join seed
 left join bands b on b.slug = v.band_slug
 on conflict (slug) do nothing;
 

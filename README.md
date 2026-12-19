@@ -42,8 +42,8 @@ properties/   -> @ConfigurationProperties tipadas y validadas
 | GET | `/api/v1/articles/featured` | Cinco noticias destacadas |
 | GET | `/api/v1/articles/{slug}` | Detalle; `404` si no existe o es borrador, `410` si está archivado |
 | GET | `/api/v1/articles/random` | Noticia publicada aleatoria para el 404 |
-| GET | `/api/v1/releases?genre=&type=&page=&size=` | Todos los lanzamientos visibles ordenados por fecha, filtrables por `genre` (slug o etiqueta del catálogo de 16 géneros), con facetas globales canónicas de género y tipo y paginación |
-| GET | `/api/v1/releases/calendar.ics` | Calendario iCalendar de los próximos meses |
+| GET | `/api/v1/releases?genre=&type=&page=&size=` | Lanzamientos visibles con fecha de hoy o posterior (`Europe/Madrid`), ordenados por fecha, filtrables por `genre` (slug o etiqueta del catálogo de 16 géneros), con facetas globales canónicas de género y tipo y paginación sobre los vigentes |
+| GET | `/api/v1/releases/calendar.ics` | Calendario iCalendar de los lanzamientos visibles desde hoy |
 | GET | `/api/v1/categories` | Categorías con número de artículos publicados |
 | GET | `/api/v1/bands/{slug}` | Banda con sus noticias publicadas |
 | GET | `/api/v1/search?q=` | Búsqueda full-text en español (mínimo 2 caracteres) |
@@ -111,8 +111,8 @@ banda, el sello o la promotora.
 
 | Método | Ruta | Descripción |
 |---|---|---|
-| GET | `/api/v1/releases?genre=&type=&page=&size=` | Listado completo de lanzamientos visibles con facetas globales y paginación (sin filtro mensual) |
-| GET | `/api/v1/releases/calendar.ics?months=6` | `.ics` con los lanzamientos visibles |
+| GET | `/api/v1/releases?genre=&type=&page=&size=` | Listado público de lanzamientos visibles con fecha de hoy o posterior, con facetas globales y paginación sobre los vigentes (sin filtro mensual); los pasados quedan solo en el panel editorial |
+| GET | `/api/v1/releases/calendar.ics?months=6` | `.ics` con los lanzamientos visibles desde hoy |
 | GET | `/api/v1/admin/releases?q=&month=` | Listado editorial completo |
 | POST | `/api/v1/admin/releases` | Crear lanzamiento |
 | PUT | `/api/v1/admin/releases/{id}` | Actualizar lanzamiento |
@@ -122,10 +122,14 @@ El modelo guarda título, artista, banda opcional, tipo (`album`, `ep`, `single`
 `compilation`), fecha, género, sello, enlace de escucha, nota, destacado y oculto. El slug se
 genera con artista, título y año; los enlaces de escucha deben empezar por `http(s)://`.
 Los lanzamientos ocultos no aparecen en la API pública ni en el `.ics`. La API pública
-devuelve todos los visibles ordenados por fecha y título (ampliable por `genre`, `type`,
-`page` 0-based y `size`, 50 por defecto y máximo 100); la web los publica en la tabla completa
-de `/lanzamientos` con desplegable de género, columna de formato en la tabla y paginación, y `/radar`
-redirige allí.
+devuelve los lanzamientos visibles con fecha de hoy o posterior en `Europe/Madrid`
+(incluye el día del lanzamiento y lo retira de la tabla al día siguiente), ordenados por
+fecha y título. Las facetas, `totalElements`/`totalPages` y la paginación se calculan solo
+sobre esos lanzamientos vigentes; el histórico (pasados y ocultos) se conserva en
+`/api/v1/admin/releases`. Acepta `genre`, `type`, `page` 0-based y `size` (50 por defecto y
+máximo 100); la web los publica en la tabla de `/lanzamientos` con desplegable de género,
+columna «Tipo» en la tabla y paginación, y `/radar` redirige allí. El `.ics` también parte
+de hoy.
 
 El género pertenece a un catálogo cerrado de **16 géneros** (`ReleaseGenre`): Heavy Metal,
 Hard Rock, Power Metal, Metal Progresivo, Metal Sinfónico, Thrash Metal, Death Metal, Black
@@ -256,13 +260,13 @@ géneros, alias y validación).
 que arrancan un contenedor `postgres:17-alpine` con Testcontainers, aplican Flyway y prueban
 la API completa vía HTTP: lectura pública, autenticación y rotación de refrescos, cambio de
 contraseña y bloqueo por intentos, CRUD editorial con revisiones, taxonomía, medios con
-variantes WebP, lanzamientos (listado público completo sin mes, filtros por slug y etiqueta,
-alias heredados y género editorial validado), agenda, resumen social y sitemap/robots/feed
-global.
+variantes WebP, lanzamientos (listado público desde hoy con facetas, totales y paginación
+sobre los vigentes; filtros por slug y etiqueta, alias heredados y género editorial validado;
+el histórico sigue en el panel), agenda, resumen social y sitemap/robots/feed global.
 
 **Cobertura** (JaCoCo): el build falla si la cobertura de líneas de
 `com.theblastbeast.service` baja del 70 %. El informe se genera en `target/site/jacoco/`.
-Cobertura actual: **93,3 % de líneas** (1620/1737) y 71,9 % de ramas (422/587).
+Cobertura actual: **93,3 % de líneas** (1622/1739) y 72,1 % de ramas (423/587).
 
 > Los tests de integración necesitan Docker en marcha. En CI, `ubuntu-latest` ya lo incluye.
 > Un único contenedor `postgres:17-alpine` se reutiliza durante toda la ejecución; entre

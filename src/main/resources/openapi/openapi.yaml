@@ -240,7 +240,7 @@ paths:
       tags:
         - releases
       operationId: listReleases
-      summary: Todos los lanzamientos visibles, ordenados por fecha
+      summary: Lanzamientos visibles con fecha de hoy o posterior, ordenados por fecha
       parameters:
         - name: genre
           in: query
@@ -276,7 +276,7 @@ paths:
       tags:
         - releases
       operationId: releaseCalendar
-      summary: Calendario iCalendar de los próximos lanzamientos
+      summary: Calendario iCalendar de los lanzamientos visibles desde hoy
       parameters:
         - name: months
           in: query
