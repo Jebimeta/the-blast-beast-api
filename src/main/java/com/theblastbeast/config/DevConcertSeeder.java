@@ -5,6 +5,7 @@ import com.theblastbeast.domain.entity.Concert;
 import com.theblastbeast.domain.entity.ConcertArtist;
 import com.theblastbeast.domain.entity.ConcertStatus;
 import com.theblastbeast.domain.entity.Venue;
+import com.theblastbeast.properties.TicketmasterProperties;
 import com.theblastbeast.repository.BandRepository;
 import com.theblastbeast.repository.ConcertRepository;
 import com.theblastbeast.repository.VenueRepository;
@@ -20,22 +21,18 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
 
 /**
- * Siembra una agenda de ejemplo en desarrollo cuando Ticketmaster está
- * desactivado. Permite probar filtros, calendario y detalle sin clave de API.
+ * Siembra una agenda de ejemplo en desarrollo cuando Ticketmaster no está
+ * configurado (desactivado o sin clave). Incluye 18 conciertos (dos páginas de
+ * 12) para probar filtros, calendario y paginación sin clave de API.
  */
 @Slf4j
 @Component
 @Profile({"dev", "local"})
-@ConditionalOnProperty(
-        prefix = "blastbeast.ticketmaster",
-        name = "enabled",
-        havingValue = "false",
-        matchIfMissing = true)
 @RequiredArgsConstructor
 public class DevConcertSeeder implements ApplicationRunner {
 
@@ -45,10 +42,14 @@ public class DevConcertSeeder implements ApplicationRunner {
     private final VenueRepository venueRepository;
     private final BandRepository bandRepository;
     private final SlugService slugService;
+    private final TicketmasterProperties ticketmaster;
     private final Clock clock;
 
     @Override
     public void run(ApplicationArguments args) {
+        if (ticketmaster.enabled() && StringUtils.hasText(ticketmaster.apiKey())) {
+            return;
+        }
         if (concertRepository.count() > 0) {
             return;
         }
@@ -77,7 +78,55 @@ public class DevConcertSeeder implements ApplicationRunner {
                 new DemoConcert("demo-sabaton-a-coruna", "Sabaton: Legends of the Great War",
                         "Sabaton", "sabaton", "Coliseum da Coruña", "A Coruña", "Galicia",
                         "Rúa de Manuel Murguía, 3", 92, ConcertGenre.METAL,
-                        48.0, 85.0, false));
+                        48.0, 85.0, false),
+                new DemoConcert("demo-iron-maiden-madrid", "Iron Maiden: Run For Your Lives",
+                        "Iron Maiden", "iron-maiden", "WiZink Center", "Madrid", "Comunidad de Madrid",
+                        "Avenida de Felipe II, s/n", 5, ConcertGenre.METAL,
+                        65.0, 150.0, false),
+                new DemoConcert("demo-nightwish-barcelona", "Nightwish: Yesterwynde Tour",
+                        "Nightwish", "nightwish", "Palau Sant Jordi", "Barcelona", "Cataluña",
+                        "Passeig Olímpic, 5-7", 9, ConcertGenre.METAL,
+                        55.0, 120.0, false),
+                new DemoConcert("demo-ghost-madrid", "Ghost: Skeletá Ritual",
+                        "Ghost", "ghost", "Movistar Arena", "Madrid", "Comunidad de Madrid",
+                        "Calle de Raimundo Fernández Villaverde, 61", 13, ConcertGenre.METAL,
+                        60.0, 130.0, false),
+                new DemoConcert("demo-gojira-madrid", "Gojira: The Silent Tide Tour",
+                        "Gojira", "gojira", "Sala La Riviera", "Madrid", "Comunidad de Madrid",
+                        "Paseo bajo de la Virgen del Puerto, 15", 22, ConcertGenre.METAL,
+                        40.0, 70.0, false),
+                new DemoConcert("demo-opeth-pamplona", "Opeth: Damnation & Deliverance",
+                        "Opeth", "opeth", "Auditorio Baluarte", "Pamplona", "Navarra",
+                        "Plaza del Baluarte, s/n", 27, ConcertGenre.METAL,
+                        45.0, 85.0, false),
+                new DemoConcert("demo-judas-priest-barcelona", "Judas Priest: Invincible Shield Tour",
+                        "Judas Priest", "judas-priest", "Palau Sant Jordi", "Barcelona", "Cataluña",
+                        "Passeig Olímpic, 5-7", 35, ConcertGenre.METAL,
+                        60.0, 130.0, false),
+                new DemoConcert("demo-sabaton-madrid", "Sabaton: The Tour to End All Tours",
+                        "Sabaton", "sabaton", "Movistar Arena", "Madrid", "Comunidad de Madrid",
+                        "Calle de Raimundo Fernández Villaverde, 61", 40, ConcertGenre.METAL,
+                        50.0, 95.0, false),
+                new DemoConcert("demo-iron-maiden-sevilla", "Iron Maiden: Legacy of the Beast",
+                        "Iron Maiden", "iron-maiden", "Estadio La Cartuja", "Sevilla", "Andalucía",
+                        "Isla de la Cartuja, s/n", 52, ConcertGenre.METAL,
+                        70.0, 160.0, true),
+                new DemoConcert("demo-nightwish-granada", "Nightwish: Decades in Concert",
+                        "Nightwish", "nightwish", "Palacio de Congresos", "Granada", "Andalucía",
+                        "Calle del Poeta Manuel de Góngora, 1", 66, ConcertGenre.METAL,
+                        45.0, 90.0, false),
+                new DemoConcert("demo-metallica-barcelona", "Metallica: 72 Seasons Over Europe",
+                        "Metallica", "metallica", "Estadi Olímpic Lluís Companys", "Barcelona",
+                        "Cataluña", "Passeig Olímpic, 17-19", 81, ConcertGenre.METAL,
+                        75.0, 180.0, true),
+                new DemoConcert("demo-ghost-zaragoza", "Ghost: Rite Here Rite Now",
+                        "Ghost", "ghost", "Sala Mozart", "Zaragoza", "Aragón",
+                        "Calle del Basilio Paraíso, 4", 98, ConcertGenre.METAL,
+                        45.0, 85.0, false),
+                new DemoConcert("demo-gojira-santander", "Gojira: From Mars to Sirius",
+                        "Gojira", "gojira", "Escenario Santander", "Santander", "Cantabria",
+                        "Avenida de la Constitución, s/n", 110, ConcertGenre.METAL,
+                        40.0, 75.0, false));
 
         for (DemoConcert demo : concerts) {
             seed(demo, now);

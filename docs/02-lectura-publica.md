@@ -147,11 +147,16 @@ categoría, etiqueta y banda también aplican.
 - 6 bandas (Metallica, Judas Priest, Opeth, Gojira, Sabaton, Nightwish) con enlaces.
 - 7 lanzamientos vigentes (uno con fecha de hoy) y 1 ya pasado, con géneros del catálogo
   (`Thrash Metal`, `Metal Progresivo`, `Death Metal`, `Heavy Metal` ×2, `Power Metal`,
-  `Metal Sinfónico` y `Doom Metal` en el pasado), y 6 conciertos demo de la agenda. El
-  lanzamiento pasado solo se muestra en el panel editorial.
+  `Metal Sinfónico` y `Doom Metal` en el pasado). El lanzamiento pasado solo se muestra en
+  el panel editorial.
 
 Es un script repetible (`R__`): se reejecuta cuando cambia y deja la base en el mismo estado.
 Ningún perfil de producción lo carga.
+
+La agenda de ejemplo la siembra `DevConcertSeeder` (perfiles `dev` y `local`) cuando la
+tabla de conciertos está vacía y Ticketmaster no está configurado (desactivado o sin clave):
+18 conciertos demo que ocupan dos páginas de 12 en `/agenda`. Si `TICKETMASTER_ENABLED=true`
+y `TICKETMASTER_API_KEY` tiene valor, el seeder se omite.
 
 ## Frontend
 
