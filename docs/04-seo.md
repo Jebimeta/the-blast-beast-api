@@ -201,7 +201,7 @@ Backend: **11 tests** específicos de M3 (5 de `SitemapServiceTest`, 1 de `FeedS
   `hero`, `/lanzamientos`, sin `/categorias/` y ETag/304; `robots.txt`; feed global con
   HTML completo y `media:content`.
 
-Frontend: los 57 tests unitarios (18 ficheros) cubren las reglas de `SeoService` (canonical
+Frontend: los 91 tests unitarios (24 ficheros) cubren las reglas de `SeoService` (canonical
 con `?page=N`, `noindex` sin canonical, JSON-LD de artículo, migas e `ItemList`), la
 resolución de Noticias sin filtro de categoría, Lanzamientos (utilidades y catálogo de 16
 géneros, resolver y página con desplegable de género, columna de tipo, paginación y estados)

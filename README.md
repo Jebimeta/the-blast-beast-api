@@ -68,10 +68,14 @@ Autenticación JWT stateless con refresco en cookie `HttpOnly`:
 | GET | `/api/v1/auth/me` | Usuario autenticado |
 | POST | `/api/v1/auth/password` | Cambia la contraseña del usuario autenticado y revoca sus sesiones |
 
-El panel usa `/api/v1/admin/**` (artículos, revisiones, taxonomía y medios) y
-`/api/v1/admin/markdown/preview`. Todo exige `Authorization: Bearer` y rol `ADMIN` o
-`EDITOR`. `POST /api/v1/admin/articles/{id}/social-summary` genera textos editables para
-redes sociales; nunca publica, solo devuelve las variantes al panel.
+El panel usa `/api/v1/admin/**` (artículos, revisiones, portada, perfiles, taxonomías,
+radar, agenda y contactos) y `/api/v1/admin/articles/preview`. Todo exige
+`Authorization: Bearer`: `GET /api/v1/admin/categories` y `/api/v1/admin/articles/**`
+admiten `ADMIN` y `EDITOR`, y el resto exige `ADMIN`. Un `EDITOR` solo ve y edita sus
+propios borradores y consulta en solo lectura sus artículos publicados o archivados; no
+publica, despublica, archiva, elimina ni genera difusión social.
+`POST /api/v1/admin/articles/{id}/social-summary` (solo `ADMIN`) genera textos editables
+para redes sociales; nunca publica, solo devuelve las variantes al panel.
 
 - El access token dura 15 minutos y vive solo en memoria del navegador.
 - El refresh token es opaco, se guarda hasheado y rota en cada uso. La reutilización de un
@@ -85,6 +89,21 @@ redes sociales; nunca publica, solo devuelve las variantes al panel.
   frontend elige la adecuada.
 - Markdown: commonmark + tablas GFM + autolinks, saneado con la lista blanca de OWASP.
 - Cada actualización guarda una revisión restaurable.
+
+### Perfiles y roles
+
+- `ADMIN` ve y gestiona todo el panel, incluidos los perfiles de redactor.
+- `EDITOR` solo accede a «Mis artículos» y «Cuenta»; los límites se aplican también en la
+  API (`403`).
+- Gestión de perfiles (solo `ADMIN`): `GET/POST /api/v1/admin/users`,
+  `PUT/DELETE /api/v1/admin/users/{id}` y `POST /api/v1/admin/users/{id}/password`. El alta
+  crea siempre un `EDITOR` `ACTIVE` y `PUT` no cambia el rol. Errores: `USER-001` (perfil
+  inexistente), `USER-002` (correo duplicado), `USER-003` (acción sobre el propio perfil),
+  `USER-004` (administrador protegido), `USER-005` (perfil con artículos o revisiones) y
+  `USER-006` (último administrador activo).
+- `JwtAuthenticationFilter` relee el usuario en cada petición y exige `ACTIVE`: desactivar
+  o eliminar un perfil invalida su access token al instante (`401 AUTH-004`). Desactivar o
+  restablecer la contraseña revoca además los refresh tokens.
 
 Detalle completo en [M2 — Redacción](./docs/03-redaccion.md).
 
@@ -224,6 +243,8 @@ Credenciales del seed de desarrollo:
 redaccion@theblastbeast.com / Redaccion2026!
 ```
 
+Es un perfil `ADMIN`; los redactores (`EDITOR`) se crean desde `/admin/redactores`.
+
 En producción, si la tabla de usuarios está vacía, la API crea un ADMIN con
 `ADMIN_EMAIL` y `ADMIN_PASSWORD`.
 
@@ -256,17 +277,22 @@ normalización idempotente del catálogo de géneros del radar (`V5`). No hay
 sobre servicios, mappers y controladores (incluido `ReleaseGenreTest` con el catálogo de 16
 géneros, alias y validación).
 
-**Tests de integración** (Failsafe, PostgreSQL real): 75 tests en `src/test/java/com/theblastbeast/it`
+**Tests de integración** (Failsafe, PostgreSQL real): 85 tests en `src/test/java/com/theblastbeast/it`
 que arrancan un contenedor `postgres:17-alpine` con Testcontainers, aplican Flyway y prueban
 la API completa vía HTTP: lectura pública, autenticación y rotación de refrescos, cambio de
 contraseña y bloqueo por intentos, CRUD editorial con revisiones, taxonomía, medios con
-variantes WebP, lanzamientos (listado público desde hoy con facetas, totales y paginación
-sobre los vigentes; filtros por slug y etiqueta, alias heredados y género editorial validado;
-el histórico sigue en el panel), agenda, resumen social y sitemap/robots/feed global.
+variantes WebP, perfiles de redacción y roles (`AdminUserIT`, 6 tests: alta, filtros,
+actualización, validaciones, desactivación con invalidación inmediata de sesión,
+restablecimiento de contraseña, guardas de borrado/desactivación y `403` de un redactor),
+límites del rol `EDITOR` (`EditorRoleIT`, 4 tests: solo artículos propios, edición de
+borradores con portada, `403` en acciones editoriales y control total del administrador),
+lanzamientos (listado público desde hoy con facetas, totales y paginación sobre los
+vigentes; filtros por slug y etiqueta, alias heredados y género editorial validado; el
+histórico sigue en el panel), agenda, resumen social y sitemap/robots/feed global.
 
 **Cobertura** (JaCoCo): el build falla si la cobertura de líneas de
 `com.theblastbeast.service` baja del 70 %. El informe se genera en `target/site/jacoco/`.
-Cobertura actual: **93,3 % de líneas** (1622/1739) y 72,1 % de ramas (423/587).
+Cobertura actual: **93,5 % de líneas** (1747/1868) y 73,4 % de ramas (475/647).
 
 > Los tests de integración necesitan Docker en marcha. En CI, `ubuntu-latest` ya lo incluye.
 > Un único contenedor `postgres:17-alpine` se reutiliza durante toda la ejecución; entre
@@ -323,7 +349,7 @@ nativa para generar las variantes WebP. En Alpine caerían a PNG. Los medios se 
 
 - [x] **M0** Fundaciones: contrato, Flyway, seguridad base, ProblemDetail, Docker, CI
 - [x] **M1** Lectura pública: artículos, categorías, bandas, búsqueda full-text, seed
-- [x] **M2** Redacción: JWT con refresh en cookie HttpOnly, CRUD, medios, revisiones y difusión en redes
+- [x] **M2** Redacción: JWT con refresh en cookie HttpOnly, perfiles con rol (`ADMIN`/`EDITOR`), CRUD, medios, revisiones y difusión en redes
 - [x] **M3** SEO: sitemap, robots, RSS, JSON-LD y prerender selectivo
 - [x] **M4** Calidad: Testcontainers, JaCoCo, Playwright, axe AA y Lighthouse
 - [ ] **M5** Producción: infraestructura, TLS, backups y monitorización implementados y

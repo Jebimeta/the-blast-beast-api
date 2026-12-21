@@ -1,11 +1,11 @@
 # M4 — Calidad: integración real, e2e, accesibilidad y rendimiento
 
 > Estado: actualizado el 2026-12-21; tests unitarios, integración y e2e verificados tras
-> acotar Lanzamientos a los vigentes desde hoy (el histórico queda en el panel editorial) y
-> añadir el esqueleto de carga a las navegaciones lentas. La CI de la web volvió a ejecutar
-> Lighthouse después del cambio de Lanzamientos y superó los umbrales; las cifras detalladas
-> de Lighthouse son de la última ejecución local anterior a la reorganización. Este documento
-> describe lo que hay construido, no lo que se planea.
+> añadir los perfiles con rol (`ADMIN`/`EDITOR`), la gestión de redactores y los límites de
+> redacción por rol, además del esqueleto de carga y Lanzamientos acotado a los vigentes. La
+> CI de la web volvió a ejecutar Lighthouse después de los últimos cambios y superó los
+> umbrales; las cifras detalladas de Lighthouse son de la última ejecución local anterior a
+> la reorganización. Este documento describe lo que hay construido, no lo que se planea.
 
 ## Alcance
 
@@ -16,9 +16,9 @@ en CI, así que una regresión rompe el build.
 
 | Pieza | Herramienta | Criterio |
 |---|---|---|
-| Integración backend | Testcontainers + Failsafe | PostgreSQL 17 real, 75 tests |
+| Integración backend | Testcontainers + Failsafe | PostgreSQL 17 real, 85 tests |
 | Cobertura | JaCoCo | Líneas de `com.theblastbeast.service` ≥ 70 % |
-| E2E | Playwright | 33 tests sobre el stack completo |
+| E2E | Playwright | 34 tests sobre el stack completo |
 | Accesibilidad | `@axe-core/playwright` | WCAG 2.1 AA, 0 violaciones |
 | Rendimiento y SEO | Lighthouse CI | Móvil: 90 / 95 / 90 / 95 |
 
@@ -42,7 +42,7 @@ regression` y monitorización de producción. Eso pertenece a M5.
 - **Utilidades de siembra.** `seedUser`, `seedCategory`, `seedBand`, `seedTag`,
   `seedArticle`, `loginAsAdmin` y `refreshCookie` evitan repetir *setup* en cada test.
 
-Distribución de los 75 tests de integración:
+Distribución de los 85 tests de integración:
 
 | Clase | Tests | Qué cubre |
 |---|---|---|
@@ -52,6 +52,8 @@ Distribución de los 75 tests de integración:
 | `ConcertIT` | 11 | Agenda pública, detalle, filtros, contrato sin precios y administración de la agenda |
 | `AdminTaxonomyIT` | 6 | Categorías, bandas y etiquetas |
 | `AdminArticleCoverIT` | 8 | Subida multipart, variantes WebP, reemplazo, metadatos, borrado conjunto y publicación con portada |
+| `AdminUserIT` | 6 | Perfiles de redacción: alta como `EDITOR`, filtro y actualización; validaciones de alta; desactivación con invalidación inmediata del access token y del login; restablecimiento de contraseña con revocación de sesiones; guardas de borrado/desactivación (autoperfil, administradores, perfiles con contenido, último administrador); `403` de un redactor en gestión de perfiles y resto del panel |
+| `EditorRoleIT` | 4 | Rol `EDITOR`: listado y detalle solo de artículos propios; edición de borrador propio con portada, revisiones y previsualización; `403` al publicar, despublicar, archivar, eliminar o difundir; el administrador ve y gestiona artículos de cualquier redactor |
 | `AdminPressContactsIT` | 1 | CSV de contactos autenticado y 401 sin sesión |
 | `ReleaseIT` | 5 | Lanzamientos: listado público desde hoy (Europe/Madrid) con facetas canónicas, totales y paginación solo sobre vigentes; exclusión de pasados/ocultos en listado, facetas y calendario ICS; filtro por slug/etiqueta y alias heredados; CRUD editorial con histórico y validaciones (incluido género inválido `GEN-001`) |
 | `CorsIT` | 4 | Preflight y peticiones reales desde el origen del sitio y desde uno ajeno |
@@ -80,8 +82,8 @@ donde una regla global se diluiría entre mappers y VOs generados.
 
 | Métrica (servicios) | Valor |
 |---|---|
-| Líneas | **1622 / 1739 = 93,3 %** |
-| Ramas | 423 / 587 = 72,1 % |
+| Líneas | **1747 / 1868 = 93,5 %** |
+| Ramas | 475 / 647 = 73,4 % |
 
 El informe HTML queda en `target/site/jacoco/index.html` y CI publica el `.exec`, el XML y
 los reportes de Surefire/Failsafe como artefactos.
@@ -95,8 +97,8 @@ permite apuntar a otro entorno.
 | Spec | Tests | Contenido |
 |---|---|---|
 | `e2e/public.spec.ts` | 15 | Portada y navegación estática, cinta, volver arriba, detalle, Noticias con todos los artículos publicados sin filtro por categoría, esqueleto de carga con una respuesta de API retrasada, redirects heredados (`/categorias/*`, `/radar`), Lanzamientos (desplegable de género con «Todos» y 16 géneros, tabla con columna Tipo sin filtro de formato, paginación, estados e ICS), búsqueda, agenda, 404 real, 404 con buscador/aleatorio, estáticas, sitemap/robots/feed global y `301` de feeds antiguos |
-| `e2e/admin.spec.ts` | 6 | Login obligatorio, ciclo crear→clasificar a mano→publicar→verificar→borrar, CRUD del radar con selector de género y aparición en Lanzamientos, filtros, contactos de prensa y agenda editorial |
-| `e2e/a11y.spec.ts` | 12 | axe sobre 11 páginas públicas (incluidas Noticias y Lanzamientos), login y panel autenticado |
+| `e2e/admin.spec.ts` | 7 | Login obligatorio, ciclo crear→clasificar a mano→publicar→verificar→borrar, CRUD del radar con selector de género y aparición en Lanzamientos, filtros, contactos de prensa, agenda editorial y flujo de roles: el administrador crea un redactor en `/admin/redactores`, el redactor solo ve «Mis artículos»/«Cuenta» y es redirigido desde `/admin/radar`, crea un borrador con portada sin botones editoriales ni panel de difusión, la API le responde `403` en publicar y secciones de administración y `200` en sus artículos, el administrador publica, el redactor lo ve en solo lectura y el administrador elimina el artículo y el perfil |
+| `e2e/a11y.spec.ts` | 12 | axe sobre 11 páginas públicas (incluidas Noticias y Lanzamientos), login y panel autenticado (incluida `/admin/redactores`) |
 
 Detalles que hacen la suite fiable:
 
@@ -105,6 +107,10 @@ Detalles que hacen la suite fiable:
   banda lleva a `/bandas/metallica` con el artículo listado, y **lo borra al final**; si
   falla antes, deja rastro y hay que limpiarlo a mano. Tras el borrado verifica que la
   portada ya no se sirve.
+- El test de roles crea un redactor y un borrador con marca de tiempo, usa un segundo
+  contexto de navegador para la sesión del redactor y, al final, el administrador elimina
+  el artículo y después el perfil. Como el perfil no se puede borrar mientras tenga
+  artículos (`USER-005`), el orden de limpieza importa.
 - Los tests de accesibilidad recorren las rutas principales y el panel autenticado, no
   solo una página de muestra.
 - En CI, `retries: 1` y `workers: 2`; en local también 2 workers, porque axe y el SSR son intensivos en CPU.

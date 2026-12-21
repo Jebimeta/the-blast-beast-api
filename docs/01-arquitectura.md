@@ -1,6 +1,6 @@
 # Arquitectura — Portal de noticias de heavy metal
 
-> Documento vivo. Versión 0.7 (M0–M5 implementados; M5 pendiente solo del despliegue real).
+> Documento vivo. Versión 0.8 (M0–M5 implementados; M5 pendiente solo del despliegue real).
 
 ## 1. Objetivo y alcance
 
@@ -8,7 +8,8 @@ Portal de noticias de heavy metal con publicación real y valor de portfolio. Do
 
 1. **Público**: leer Noticias y Lanzamientos, consultar la Agenda de conciertos, buscar,
    seguir bandas y suscribirse al RSS global.
-2. **Redacción**: un editor (tú) publica artículos; el modelo ya soporta más personal.
+2. **Redacción**: un administrador publica y gestiona todo el panel (incluidos los perfiles
+   de redactor); los redactores que crea solo escriben y editan sus propios borradores.
 
 **Fuera del MVP** (diseñado, no construido): comentarios, newsletter con doble opt-in, multipublicación en redes.
 
@@ -228,17 +229,37 @@ el histórico queda disponible en `/api/v1/admin/releases`. La agenda excluye oc
 cancelados y archivados. El género de los lanzamientos se valida contra un catálogo cerrado
 de 16 géneros (`ReleaseGenre`), tanto al filtrar como al crear o editar desde el panel.
 
-**Redacción — diseñado para M2:**
+**Redacción — implementado (M2 y perfiles con rol):**
 
 | Método | Ruta | Auth | Descripción |
 |---|---|---|---|
 | POST | `/auth/login` | — | Access (JSON) + refresh (cookie HttpOnly) |
 | POST | `/auth/refresh` | cookie | Rota el refresh token |
 | POST | `/auth/logout` | cookie | Revoca |
-| GET/POST/PATCH/DELETE | `/admin/articles…` | EDITOR | CRUD + `POST /admin/articles/{id}/publish` |
-| PUT/PATCH/DELETE | `/admin/articles/{id}/cover` | EDITOR | Portada propia del artículo: subir, metadatos y quitar |
-| GET/POST/PATCH | `/admin/bands`, `/admin/categories`, `/admin/tags` | EDITOR | Taxonomía (solo API) |
-| GET | `/admin/articles/{id}/revisions` | EDITOR | Historial |
+| GET | `/auth/me`, `/auth/password` | autenticado | Perfil actual y cambio de contraseña |
+| GET/POST | `/admin/articles…` | ADMIN / EDITOR | Listado y alta; el `EDITOR` solo lista sus propios artículos |
+| POST | `/admin/articles/preview` | ADMIN / EDITOR | Vista previa Markdown saneada |
+| GET/PUT | `/admin/articles/{id}` | ADMIN / EDITOR | Detalle y edición; el `EDITOR` solo edita sus propios borradores |
+| POST | `/admin/articles/{id}/publish`, `unpublish`, `archive`, `social-summary` | ADMIN | Publicar, despublicar, archivar y generar difusión |
+| DELETE | `/admin/articles/{id}` | ADMIN | Eliminar |
+| GET | `/admin/articles/{id}/revisions` | ADMIN / EDITOR | Historial (el `EDITOR`, solo de sus artículos) |
+| POST | `/admin/articles/{id}/revisions/{revisionId}/restore` | ADMIN / EDITOR | Restaurar versión (el `EDITOR`, solo en sus borradores) |
+| PUT/PATCH/DELETE | `/admin/articles/{id}/cover` | ADMIN / EDITOR | Portada: subir, metadatos y quitar; el `EDITOR`, solo en sus borradores |
+| GET | `/admin/categories` | ADMIN / EDITOR | Catálogo para el desplegable del editor |
+| POST/PUT/DELETE | `/admin/categories…` | ADMIN | Gestionar categorías |
+| GET/POST/PUT/DELETE | `/admin/bands…`, `/admin/tags…` | ADMIN | Gestionar bandas y etiquetas |
+| CRUD | `/admin/users…`, `/admin/users/{id}/password` | ADMIN | Perfiles de redactor: alta como `EDITOR`, edición de datos/estado, contraseña y borrado con guardas (`USER-001`…`USER-006`) |
+| CRUD / sync | `/admin/releases…`, `/admin/concerts…` | ADMIN | Radar de lanzamientos y agenda editorial |
+| GET | `/admin/press-contacts` | ADMIN | Contactos de prensa |
+
+La autorización por rol está en `SecurityConfig`: `GET /api/v1/admin/categories` y
+`/api/v1/admin/articles/**` admiten `ADMIN` y `EDITOR`, y el resto de `/api/v1/admin/**`
+exige `ADMIN`. Dentro de artículos, `AdminArticleService` aplica propiedad y estado: un
+`EDITOR` solo ve y edita sus propios borradores y consulta en solo lectura sus artículos
+publicados o archivados; publicar, despublicar, archivar, eliminar y difundir exige `ADMIN`.
+`JwtAuthenticationFilter` relee el usuario en cada petición, exige `ACTIVE` y toma el rol
+actual de la base de datos, de modo que desactivar o eliminar un perfil invalida su token al
+instante (`401 AUTH-004`).
 
 El alta y la edición de artículos reciben `bandNames`/`tagNames` escritos a mano. El
 servicio resuelve cada nombre contra la ficha existente (sin distinguir mayúsculas) o la
@@ -270,12 +291,12 @@ El `openapi.yaml` es la fuente de verdad: genera los delegates del backend **y**
 web/src/app/
 ├── core/
 │   ├── api/          # modelos, ArticleApiService, ReleaseApiService, ConcertApiService, API_BASE_URL
-│   ├── auth/         # adminGuard
+│   ├── auth/         # adminGuard, adminOnlyGuard e interceptor
 │   ├── seo/          # SeoService (title, meta, canonical, OG, JSON-LD), SITE_URL
 │   └── format.ts
 ├── layout/           # header con buscador y navegación estática (Inicio · Noticias · Lanzamientos · Agenda), footer, esqueleto de carga
 ├── features/
-│   ├── admin/        # login, layout, artículos, editor, radar, agenda, contactos y cuenta
+│   ├── admin/        # login, layout, artículos, editor, radar, agenda, contactos, users (redactores) y cuenta
 │   ├── agenda/       # agenda pública + resolvers
 │   ├── articles/     # tarjeta, Noticias, detalle, resolvers
 │   ├── bands/        # ficha de banda + resolver
@@ -304,6 +325,9 @@ web/src/app/
 - `OnPush` en todos los componentes.
 - `authInterceptor` adjunta el `Bearer` solo a endpoints privados, refresca una vez si ha
   caducado y redirige al login si falla.
+- En el panel, `AuthService.isAdmin` decide la navegación (el `ADMIN` ve todo; el `EDITOR`
+  solo «Mis artículos» y «Cuenta») y `adminOnlyGuard` redirige a `/admin/articulos` si un
+  redactor intenta abrir `radar`, `agenda`, `contactos` o `redactores`.
 
 ### 5.2 SSR y SEO
 
@@ -348,6 +372,10 @@ web/src/app/
 
 - Access token JWT (15 min) en **memoria**; refresh token (30 días por defecto) en cookie `HttpOnly; SameSite=Lax; path=/api/v1/auth`, `Secure` en producción, hash SHA-256 en BD.
 - Rotación de refresh token y revocación en logout.
+- Autorización por rol (`ADMIN` / `EDITOR`) en `SecurityConfig` y reglas de propiedad/estado
+  en `AdminArticleService`. `JwtAuthenticationFilter` relee el usuario en cada petición y
+  exige `ACTIVE`, por lo que desactivar o eliminar un perfil invalida el access token al
+  instante (`401 AUTH-004`); desactivar o restablecer contraseña revoca los refresh tokens.
 - BCrypt (coste 12) para contraseñas.
 - CORS cerrado a los orígenes configurados (`CORS_ALLOWED_ORIGINS` o `SITE_BASE_URL`), con credenciales y lista explícita; `*` prohibido.
 - CSRF desactivado: la autenticación viaja en `Authorization` y la cookie de refresco es `HttpOnly` y `SameSite=Lax`, así que no se envía en peticiones cruzadas.
@@ -393,7 +421,7 @@ El runbook completo está en [`06-produccion.md`](./06-produccion.md).
 |---|---|---|---|
 | **M0 Fundaciones** ✅ | Maven+Angular, Docker Compose, Flyway base, OpenAPI, CI, `/actuator/health` | 2–3 días | `docker compose up` deja el entorno listo; CI en verde en el primer push |
 | **M1 Lectura** ✅ | Entidades, migraciones, endpoints públicos, home/listado/detalle/búsqueda, seed | 2 semanas | Contenido de ejemplo navegable con datos reales y filtros |
-| **M2 Redacción** ✅ | Auth con roles, CRUD, editor Markdown, portada por artículo, revisiones | 2 semanas | Publicar un artículo con su portada sin tocar la BD |
+| **M2 Redacción** ✅ | Auth con roles y gestión de perfiles de redactor, CRUD, editor Markdown, portada por artículo, revisiones | 2 semanas | Publicar un artículo con su portada sin tocar la BD; un redactor solo redacta sus borradores |
 | **M3 SEO** ✅ | Sitemap, robots, RSS global, JSON-LD, prerender selectivo, 404/410 ya en M1 | 1 semana | Rich Results válidos; sitemap enviado a Search Console |
 | **M4 Calidad** ✅ | Testcontainers, cobertura, e2e Playwright, a11y AA, Lighthouse | 1 semana | Cobertura de servicios > 70 %, Lighthouse ≥ 90/95, 0 violaciones axe |
 | **M5 Producción** | VPS, dominio, TLS, backups, monitorización, RGPD | 1 semana | Infraestructura implementada y validada; falta el despliegue real con VPS/dominio y backup restaurado en producción |

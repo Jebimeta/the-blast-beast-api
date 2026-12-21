@@ -231,7 +231,7 @@ comprueban en el e2e.
   slug, etiqueta y alias heredados, calendario ICS, CRUD editorial con histórico y
   validaciones, incluido género inválido `GEN-001`).
 - `PingControllerTest`: 1 test.
-- Frontend: 18 archivos, 57 tests unitarios (Noticias, Lanzamientos con desplegable de
+- Frontend: 24 archivos, 91 tests unitarios (Noticias, Lanzamientos con desplegable de
   género y tabla con tipo, portada, agenda y resto de páginas y servicios).
 
 Cubierto en M4: Testcontainers, e2e Playwright y auditoría a11y. Ver

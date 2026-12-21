@@ -1,6 +1,6 @@
 # M2 — Redacción
 
-> Estado: actualizado el 2026-12-18. Este documento describe lo que hay construido, no lo
+> Estado: actualizado el 2026-12-21. Este documento describe lo que hay construido, no lo
 > que se planea.
 
 ## Alcance
@@ -10,8 +10,12 @@ noticias en Markdown, subir la portada propia de cada una, clasificarlas con su 
 (etiqueta interna y visual, no sección pública), bandas y etiquetas, consultar el historial
 de versiones y mover cada pieza entre borrador, publicado y archivado.
 
-Fuera de M2: cuentas de personal con permisos distintos de ADMIN (el modelo ya los soporta),
-RSS, sitemap, prerender y despliegue en producción.
+El panel tiene dos roles: `ADMIN` (administrador) ve y gestiona todo el panel, incluida la
+creación de perfiles de redactor; `EDITOR` (redactor) queda limitado a redactar sus propios
+borradores y consultar en solo lectura sus artículos publicados o archivados. Los perfiles
+de redactor se crean y gestionan desde `/admin/redactores`.
+
+Fuera de M2: RSS, sitemap, prerender y despliegue en producción.
 
 ## Modelo de datos añadido
 
@@ -26,7 +30,7 @@ media_assets ──< media_assets (parent_id: original -> thumb / hero)
 ```
 
 - `users`: `password_hash`, `role` (`ADMIN | EDITOR`), `status` (`ACTIVE | DISABLED`) y
-  timestamps. Añadir redactores no requiere cambios de esquema.
+  timestamps. La gestión de perfiles de redactor no requiere cambios de esquema.
 - `refresh_tokens`: solo se guarda el hash SHA-256; `family_id` permite revocar toda la
   cadena cuando se detecta reutilización.
 - `media_assets`: almacena únicamente portadas de artículos. El original y sus variantes
@@ -62,6 +66,10 @@ Diseño:
 - Cambiar la contraseña exige la actual, aplica una longitud mínima de 12 caracteres y
   revoca todos los refrescos del usuario. La sesión en memoria del navegador se limpia y
   se vuelve al login.
+- `JwtAuthenticationFilter` no confía ciegamente en el JWT: en cada petición relee el
+  usuario por su id, exige `User::isActive` y construye el `UserPrincipal` con el rol actual
+  de la base de datos. Si el perfil se desactiva o elimina, su access token deja de valer al
+  instante (`401 AUTH-004`); un cambio de rol surte efecto en la siguiente petición.
 
 ### Bootstrap del primer usuario
 
@@ -85,37 +93,80 @@ Son credenciales de desarrollo: cámbialas o usa bootstrap en producción.
   si el cambio fue correcto. No se activa sobre la API en marcha: es un proceso aparte que
   se conecta a la misma base de datos.
 
-## Endpoints de redacción
+## Perfiles y roles
 
-Todos exigen `Authorization: Bearer` y responden `401`/`403` si falta el token o el rol.
+| Rol | Qué puede hacer |
+|---|---|
+| `ADMIN` | Ve y gestiona todo el panel: artículos de cualquier autor (crear, editar, publicar, despublicar, archivar, eliminar, portada, revisiones y difusión social), perfiles de redacción, taxonomías, radar, agenda y contactos |
+| `EDITOR` | Crea y edita sus propios borradores (contenido, clasificación, portada, revisiones y previsualización de Markdown) y consulta en solo lectura sus artículos publicados o archivados. No ve artículos de otros, no publica, despublica, archiva, elimina ni genera difusión social, y no accede a perfiles, taxonomías (salvo el catálogo de categorías), radar, agenda ni contactos |
+
+### Gestión de perfiles
+
+Todos los endpoints exigen `Authorization: Bearer` y rol `ADMIN`; un `EDITOR` recibe `403`.
+La protección por rol está en `SecurityConfig` (`/api/v1/admin/users/**` exige `ADMIN`),
+mientras que `AdminUserService` asume que quien llama es administrador.
 
 | Método | Ruta | Descripción |
 |---|---|---|
-| GET | `/api/v1/admin/articles` | Listado con `status`, `q`, `page`, `size` |
-| POST | `/api/v1/admin/articles` | Crear borrador |
-| GET | `/api/v1/admin/articles/{id}` | Detalle editable (Markdown incluido) |
-| PUT | `/api/v1/admin/articles/{id}` | Actualizar y guardar revisión |
-| DELETE | `/api/v1/admin/articles/{id}` | Eliminar |
-| POST | `/api/v1/admin/articles/{id}/publish` | Publicar |
-| POST | `/api/v1/admin/articles/{id}/unpublish` | Volver a borrador |
-| POST | `/api/v1/admin/articles/{id}/archive` | Archivar |
-| GET | `/api/v1/admin/articles/{id}/revisions` | Historial de versiones |
-| POST | `/api/v1/admin/articles/{id}/revisions/{revisionId}/restore` | Restaurar versión |
-| POST | `/api/v1/admin/markdown/preview` | Renderizar y sanear Markdown |
-| GET/POST | `/api/v1/admin/categories` | Listar (con `articleCount`) y crear |
-| PUT/DELETE | `/api/v1/admin/categories/{id}` | Editar y borrar |
-| GET/POST | `/api/v1/admin/bands` | Listar y crear |
-| PUT/DELETE | `/api/v1/admin/bands/{id}` | Editar y borrar |
-| GET/POST | `/api/v1/admin/tags` | Listar y crear |
-| PUT/DELETE | `/api/v1/admin/tags/{id}` | Editar y borrar |
-| PUT | `/api/v1/admin/articles/{id}/cover` | Subir o reemplazar la portada (multipart, máx. 10 MB) |
-| PATCH | `/api/v1/admin/articles/{id}/cover` | Editar texto alternativo y crédito |
-| DELETE | `/api/v1/admin/articles/{id}/cover` | Quitar la portada y borrar sus archivos |
-| GET | `/api/v1/admin/press-contacts` | CSV de contactos de prensa e imagen (solo autenticado) |
+| GET | `/api/v1/admin/users` | Listado paginado (`page`, `size` máx. 50, por defecto 20; `q` sobre nombre o correo; `role`; `status`), ordenado por nombre |
+| POST | `/api/v1/admin/users` | Crea un perfil `EDITOR` `ACTIVE`; el correo se normaliza a minúsculas |
+| PUT | `/api/v1/admin/users/{id}` | Actualiza nombre, correo y estado (`ACTIVE`/`DISABLED`); el rol no se cambia por API |
+| POST | `/api/v1/admin/users/{id}/password` | Restablece la contraseña (12–200 caracteres) y revoca los refresh tokens del perfil |
+| DELETE | `/api/v1/admin/users/{id}` | Elimina un perfil sin contenido asociado |
+
+Reglas y errores:
+
+- El alta valida nombre (2–120), correo único sin distinguir mayúsculas y contraseña
+  (12–200, `VALIDATION_ERROR`).
+- Desactivar un perfil revoca todos sus refresh tokens; además su access token deja de
+  valer en la siguiente petición porque `JwtAuthenticationFilter` exige `ACTIVE`.
+- Un administrador no puede desactivar ni eliminar su propio perfil (`USER-003`).
+- Los perfiles `ADMIN` no se pueden eliminar (`USER-004`).
+- Un perfil con artículos como autor o revisiones como editor no se puede eliminar
+  (`USER-005`): el administrador debe borrar antes esos artículos.
+- No se puede desactivar al último administrador activo (`USER-006`).
+- Perfil inexistente: `USER-001`; correo duplicado: `USER-002`.
+
+## Endpoints de redacción
+
+Todos exigen `Authorization: Bearer` y responden `401` si falta el token o no es válido y
+`403` si el rol o el perfil no permiten la operación.
+
+| Método | Ruta | Rol | Descripción |
+|---|---|---|---|
+| GET | `/api/v1/admin/articles` | ADMIN / EDITOR | Listado con `status`, `q`, `page`, `size`; el `EDITOR` solo ve sus propios artículos |
+| POST | `/api/v1/admin/articles` | ADMIN / EDITOR | Crear borrador (el autor es el usuario autenticado) |
+| POST | `/api/v1/admin/articles/preview` | ADMIN / EDITOR | Renderizar y sanear Markdown |
+| GET | `/api/v1/admin/articles/{id}` | ADMIN / EDITOR | Detalle con Markdown; el `EDITOR` solo ve sus artículos |
+| PUT | `/api/v1/admin/articles/{id}` | ADMIN / EDITOR | Actualizar y guardar revisión; el `EDITOR` solo sus borradores |
+| DELETE | `/api/v1/admin/articles/{id}` | ADMIN | Eliminar |
+| POST | `/api/v1/admin/articles/{id}/publish` | ADMIN | Publicar |
+| POST | `/api/v1/admin/articles/{id}/unpublish` | ADMIN | Volver a borrador |
+| POST | `/api/v1/admin/articles/{id}/archive` | ADMIN | Archivar |
+| POST | `/api/v1/admin/articles/{id}/social-summary` | ADMIN | Generar textos editables para redes |
+| GET | `/api/v1/admin/articles/{id}/revisions` | ADMIN / EDITOR | Historial de versiones (el `EDITOR`, solo de sus artículos) |
+| POST | `/api/v1/admin/articles/{id}/revisions/{revisionId}/restore` | ADMIN / EDITOR | Restaurar versión (el `EDITOR`, solo en sus borradores) |
+| PUT/PATCH/DELETE | `/api/v1/admin/articles/{id}/cover` | ADMIN / EDITOR | Subir o reemplazar la portada (multipart, máx. 10 MB), editar alt y crédito o quitarla; el `EDITOR`, solo en sus borradores |
+| GET | `/api/v1/admin/categories` | ADMIN / EDITOR | Listar categorías (con `articleCount`); el editor lo usa para el desplegable |
+| POST | `/api/v1/admin/categories` | ADMIN | Crear categoría |
+| PUT/DELETE | `/api/v1/admin/categories/{id}` | ADMIN | Editar y borrar |
+| GET/POST | `/api/v1/admin/bands` | ADMIN | Listar y crear |
+| PUT/DELETE | `/api/v1/admin/bands/{id}` | ADMIN | Editar y borrar |
+| GET/POST | `/api/v1/admin/tags` | ADMIN | Listar y crear |
+| PUT/DELETE | `/api/v1/admin/tags/{id}` | ADMIN | Editar y borrar |
+| GET | `/api/v1/admin/press-contacts` | ADMIN | CSV de contactos de prensa e imagen |
+| CRUD | `/api/v1/admin/releases…` | ADMIN | Radar de lanzamientos (ver README de la API) |
+| CRUD / sync | `/api/v1/admin/concerts…` | ADMIN | Agenda editorial y sincronización con Ticketmaster |
+| CRUD | `/api/v1/admin/users…` | ADMIN | Perfiles de redacción (ver arriba) |
 
 Reglas:
 
 - El `slug` es opcional; si no se envía se genera desde el título y se deduplica.
+- En `/api/v1/admin/articles/**`, un `EDITOR` solo puede listar y consultar sus propios
+  artículos y editar los que sigan en borrador (incluida la portada, las revisiones y la
+  restauración). Cualquier intento sobre un artículo ajeno o sobre uno publicado o
+  archivado responde `403 AUTH-003`; publicar, despublicar, archivar, eliminar y generar
+  difusión social también responden `403`. El `ADMIN` no tiene esas restricciones.
 - Publicar exige título, entradilla, cuerpo, categoría, slug único y portada (`ART-005`).
 - Archivar un artículo hace que su URL pública responda `410`.
 - Cada `PUT` guarda la versión anterior en `article_revisions` con editor y fecha.
@@ -180,21 +231,31 @@ Rutas bajo `/admin`, renderizadas en cliente (`RenderMode.Client`):
 | Ruta | Contenido |
 |---|---|
 | `/admin/login` | Acceso con email y contraseña |
-| `/admin/articulos` | Listado con filtros por estado y texto, acciones de estado y borrado |
-| `/admin/articulos/nuevo` | Editor de artículo nuevo |
-| `/admin/articulos/:id` | Editor con vista previa, autoguardado, clasificación e historial |
-| `/admin/radar` | CRUD editorial del radar de lanzamientos (se publica en `/lanzamientos`) |
-| `/admin/agenda` | Sincronización con Ticketmaster, historial y curación de conciertos |
-| `/admin/contactos` | Contactos de prensa con búsqueda, filtro por categoría y descarga CSV/Excel |
+| `/admin/articulos` | Listado con filtros por estado y texto; el administrador ve todos y tiene acciones de estado y borrado; el redactor ve «Mis artículos» sin acciones editoriales («Editar» en borradores y «Ver» en publicados/archivados) |
+| `/admin/articulos/nuevo` | Editor de artículo nuevo (el redactor crea borradores) |
+| `/admin/articulos/:id` | Editor con vista previa, autoguardado, clasificación e historial; el redactor solo edita sus borradores y el resto lo ve en solo lectura |
+| `/admin/radar` | CRUD editorial del radar de lanzamientos (se publica en `/lanzamientos`); solo `ADMIN` |
+| `/admin/agenda` | Sincronización con Ticketmaster, historial y curación de conciertos; solo `ADMIN` |
+| `/admin/contactos` | Contactos de prensa con búsqueda, filtro por categoría y descarga CSV/Excel; solo `ADMIN` |
+| `/admin/redactores` | Gestión de perfiles de redactor: listado con búsqueda, filtros de rol (por defecto `EDITOR`) y estado, alta, edición, restablecimiento de contraseña, activar/desactivar y borrado; solo `ADMIN` |
 | `/admin/cuenta` | Cambio de contraseña del usuario autenticado |
 
 Detalles:
 
 - `AuthService` mantiene el access token en memoria y restaura la sesión con la cookie al
   cargar. `authInterceptor` reintenta una vez tras refrescar y redirige al login si falla.
-- `adminGuard` protege el layout; las rutas públicas siguen siendo SSR.
+- `adminGuard` protege el layout; las rutas públicas siguen siendo SSR. `adminOnlyGuard`
+  protege `radar`, `agenda`, `contactos` y `redactores` y redirige a `/admin/articulos` si
+  el usuario no es `ADMIN`. La navegación del redactor muestra solo «Mis artículos»,
+  «Cuenta» y «Ver el portal», y la etiqueta del rol se muestra en español
+  («Administrador» / «Redactor»).
+- En el editor, un redactor ve el formulario en solo lectura cuando el artículo ya no es un
+  borrador (`isReadOnly`): se deshabilita el formulario, se ocultan Publicar, Archivar,
+  Despublicar, el panel de difusión en redes, «Zona peligrosa», el botón «Redes» y
+  «Restaurar», y las acciones de portada quedan deshabilitadas u ocultas. Sus borradores
+  nuevos o existentes muestran un aviso de que los cambios se guardan como borrador.
 - El editor previsualiza Markdown con debounce de 500 ms y autoguarda a los 2,5 s de
-  inactividad si el formulario es válido.
+  inactividad si el formulario es válido (nunca en solo lectura).
 - La tarjeta «Portada» permite seleccionar imagen, alt y crédito, guardar metadatos y
   quitarla. Muestra la previsualización local antes de subir y la variante `thumb` después.
 - La tarjeta «Clasificación» usa `NameListInput`: los nombres se añaden con Enter, coma
@@ -214,8 +275,8 @@ Detalles:
 - `PressContactService` lee el CSV desde `blastbeast.press-contacts.csv-path` (por defecto
   `../docs/contactos-prensa-e-imagenes.csv`). En Docker, el compose monta `./docs` en
   `/app/docs` en solo lectura.
-- `GET /api/v1/admin/press-contacts` exige sesión y devuelve las filas como JSON. No hay
-  ruta pública ni copia estática en la web.
+- `GET /api/v1/admin/press-contacts` exige rol `ADMIN` y devuelve las filas como JSON. No
+  hay ruta pública ni copia estática en la web.
 - `/admin/contactos` permite buscar, filtrar por categoría y descargar la selección en CSV
   o Excel. La descarga se genera en el navegador con los datos ya autenticados.
 - Si el CSV no existe o le faltan columnas, la API responde `503 PRESS-001` y la página
@@ -223,21 +284,29 @@ Detalles:
 
 ## Seed de desarrollo
 
-`src/main/resources/db/dev/R__seed.sql` crea/actualiza el usuario de redacción y mantiene
-el contenido de ejemplo de M1. Es repetible y no se carga en producción.
+`src/main/resources/db/dev/R__seed.sql` crea/actualiza el usuario de redacción (rol
+`ADMIN`) y mantiene el contenido de ejemplo de M1. Es repetible y no se carga en producción.
 
 ## Pruebas
 
-- Backend: 93 tests unitarios y 75 de integración con Testcontainers. La portada añade
-  `AdminArticleCoverIT` (8 casos: subida, reemplazo, metadatos, borrado, limpieza con el
-  artículo, publicación obligatoria, validación y autenticación); `AdminArticleIT` cubre
-  además la creación manual de bandas y etiquetas y el enlace a la página de banda.
-- Frontend: 57 tests unitarios (18 ficheros; incluye páginas públicas, Lanzamientos con su
-  desplegable de género, redacción, contactos de prensa, agenda editorial y el campo de chips
-  `NameListInput`).
+- Backend: 93 tests unitarios y 85 de integración con Testcontainers. Los perfiles y roles
+  añaden `AdminUserIT` (6 casos: alta, filtro y actualización; validaciones de alta;
+  desactivación con invalidación inmediata de access token y login; restablecimiento de
+  contraseña con revocación de sesiones; guardas de borrado y desactivación; `403` de un
+  redactor en gestión de perfiles y resto del panel) y `EditorRoleIT` (4 casos: listado y
+  detalle solo de artículos propios; edición de borrador propio con portada, revisiones y
+  previsualización; `403` al publicar, despublicar, archivar, eliminar o difundir; el
+  administrador ve y gestiona los artículos de cualquier redactor). La portada mantiene
+  `AdminArticleCoverIT` (8 casos) y `AdminArticleIT` cubre la creación manual de bandas y
+  etiquetas y el enlace a la página de banda.
+- Frontend: 91 tests unitarios (24 ficheros; incluye páginas públicas, Lanzamientos con su
+  desplegable de género, redacción, contactos de prensa, agenda editorial, el campo de chips
+  `NameListInput`, `adminOnlyGuard`, la página de redactores y el listado de artículos por
+  rol).
 - Verificación manual en navegador: login, restauración de sesión, guard, CRUD de
   artículos y clasificación manual, subida y reemplazo de portada con variantes, borrado
-  conjunto, revisiones, 404/410 públicos y logout.
+  conjunto, revisiones, 404/410 públicos, logout y flujo de roles (alta de redactor,
+  borradores propios, solo lectura y bloqueo de acciones administrativas).
 
 Cubierto en M4: Testcontainers, e2e Playwright y auditoría a11y. Ver
 [`05-calidad.md`](./05-calidad.md).
