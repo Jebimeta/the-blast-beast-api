@@ -136,9 +136,9 @@ JSON-LD (varios scripts gestionados por `id`, sin duplicados):
 Descubrimiento del feed:
 
 - `index.html` declara `/feed.xml` como `alternate`; no hay enlaces a feeds por categoría.
-- El footer enlaza el feed global y las páginas estáticas.
-- El botón «Suscribirse al feed» de Noticias copia al portapapeles la URL absoluta de
-  `/feed.xml`; si el portapapeles no está disponible, muestra la URL para copiarla a mano.
+- El footer enlaza las páginas estáticas y su RSS copia el feed global al portapapeles.
+- El botón «Suscribirse al feed» de Noticias copia la misma URL absoluta de `/feed.xml`;
+  si el portapapeles no está disponible, ambos muestran la URL para copiarla a mano.
 
 ## Páginas estáticas y prerender selectivo
 
