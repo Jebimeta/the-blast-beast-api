@@ -90,7 +90,7 @@ lanzamientos vigentes. El histórico (pasados y ocultos) se conserva en
 `/api/v1/admin/releases`. Acepta `genre`, `type` (`album`, `ep`, `single`, `live`,
 `compilation`), `page` 0-based y `size` (50 por defecto, máximo 100). No tiene filtro
 mensual: la sección `/lanzamientos` muestra la tabla de vigentes con un desplegable de
-género («Todos» por defecto), la columna «Tipo» visible y paginación propia de 20 en 20. La
+género («Todos» por defecto), la columna «Tipo» visible y paginación propia de 6 en 6. La
 API mantiene `type` y las facetas de tipo para otros clientes, pero la web no ofrece filtro
 de formato.
 `GET /api/v1/releases/calendar.ics?months=6` genera el calendario iCalendar con los
@@ -145,17 +145,17 @@ categoría, etiqueta y banda también aplican.
 - 8 noticias publicadas con cuerpo HTML, bandas y etiquetas.
 - 1 borrador y 1 archivada para probar 404 y 410.
 - 6 bandas (Metallica, Judas Priest, Opeth, Gojira, Sabaton, Nightwish) con enlaces.
-- 7 lanzamientos vigentes (uno con fecha de hoy) y 1 ya pasado, con géneros del catálogo
-  (`Thrash Metal`, `Metal Progresivo`, `Death Metal`, `Heavy Metal` ×2, `Power Metal`,
-  `Metal Sinfónico` y `Doom Metal` en el pasado). El lanzamiento pasado solo se muestra en
-  el panel editorial.
+- 18 lanzamientos vigentes (uno con fecha de hoy, tres páginas de 6) y 1 ya pasado, con
+  géneros del catálogo (entre ellos `Thrash Metal`, `Metal Progresivo`, `Death Metal`,
+  `Heavy Metal`, `Power Metal`, `Metal Sinfónico`, `Hard Rock` y `Metal Gótico`; `Doom Metal`
+  solo en el pasado). El lanzamiento pasado solo se muestra en el panel editorial.
 
 Es un script repetible (`R__`): se reejecuta cuando cambia y deja la base en el mismo estado.
 Ningún perfil de producción lo carga.
 
 La agenda de ejemplo la siembra `DevConcertSeeder` (perfiles `dev` y `local`) cuando la
 tabla de conciertos está vacía y Ticketmaster no está configurado (desactivado o sin clave):
-18 conciertos demo que ocupan dos páginas de 12 en `/agenda`. Si `TICKETMASTER_ENABLED=true`
+18 conciertos demo que ocupan tres páginas de 6 en `/agenda`. Si `TICKETMASTER_ENABLED=true`
 y `TICKETMASTER_API_KEY` tiene valor, el seeder se omite.
 
 ## Frontend
@@ -164,7 +164,7 @@ y `TICKETMASTER_API_KEY` tiene valor, el seeder se omite.
 |---|---|---|
 | `/` | `homeResolver` | destacados, últimas 6 |
 | `/articulos` | `articleListResolver` | todas las noticias publicadas, página de 9, orden fijo |
-| `/lanzamientos` | `releasesResolver` | lanzamientos vigentes (hoy en adelante), desplegable de género `genero` («Todos» + 16 géneros), columna «Tipo», `pagina` 1-based (20 por página) |
+| `/lanzamientos` | `releasesResolver` | lanzamientos vigentes (hoy en adelante), desplegable de género `genero` («Todos» + 16 géneros), columna «Tipo», `pagina` 1-based (6 por página) |
 | `/articulos/:slug` | `articleDetailResolver` | detalle o `{ status: 404/410 }` |
 | `/bandas/:slug` | `bandResolver` | banda o `{ status: 404 }` |
 | `/agenda` | `agendaResolver` | agenda pública con filtros por género, ciudad, banda y fecha |
@@ -180,7 +180,7 @@ Detalles de implementación:
 - `withComponentInputBinding()`: los resolvers entregan `input.required`.
 - La navegación es estática (Inicio · Noticias · Lanzamientos · Agenda): no hay store de
   categorías ni carga inicial que dependa de la API.
-- `PAGE_SIZE = 9` en Noticias; Lanzamientos usa `RELEASES_PAGE_SIZE = 20`; la búsqueda usa 12.
+- `PAGE_SIZE = 9` en Noticias; Lanzamientos usa `RELEASES_PAGE_SIZE = 6` y la agenda `PAGE_SIZE = 6`; la búsqueda usa 12.
 - En Lanzamientos, `genero` y `pagina` (1-based) viven en query params; en Noticias el query
   param es `page` (0-based, se omite en la primera página). Son enlazables y sobreviven a la
   recarga. El parámetro heredado `tipo` se ignora en la web.

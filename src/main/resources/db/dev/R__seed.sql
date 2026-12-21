@@ -298,9 +298,9 @@ on conflict do nothing;
 
 -- ---------------------------------------------------------------------
 -- Radar de lanzamientos: fechas relativas a hoy
--- La demo mantiene 7 lanzamientos vigentes (uno de hoy) y 1 ya pasado que
--- solo debe verse en el panel editorial. Los slugs son estables para no
--- duplicar filas.
+-- La demo mantiene 18 lanzamientos vigentes (uno de hoy, tres páginas de 6)
+-- y 1 ya pasado que solo debe verse en el panel editorial. Los slugs son
+-- estables para no duplicar filas y las fechas se refrescan al reejecutar.
 -- ---------------------------------------------------------------------
 with seed as (
     select (now() at time zone 'Europe/Madrid')::date as today
@@ -339,6 +339,50 @@ from (values
      'LIVE', 53,
      'Heavy Metal', 'heavy-metal', 'Parlophone', null,
      'Grabación del regreso a los estadios europeos.', false),
+    ('paradise-lost-the-great-unraveling-2027', 'The Great Unraveling', 'Paradise Lost', null,
+     'ALBUM', 60,
+     'Metal Gótico', 'metal-gotico', 'Nuclear Blast', null,
+     'Nuevo disco de los británicos tras Obsidian.', false),
+    ('grand-magus-hammer-of-the-gods', 'Hammer of the Gods', 'Grand Magus', null,
+     'ALBUM', 67,
+     'Heavy Metal', 'heavy-metal', 'Nuclear Blast', null,
+     'Heavy metal clásico con aromas de hard rock.', false),
+    ('ghost-ritual-of-the-seventh-sun', 'Ritual of the Seventh Sun', 'Ghost', null,
+     'ALBUM', 74,
+     'Hard Rock', 'hard-rock', 'Loma Vista', null,
+     'Nueva entrega de rock ocultista con coros imposibles.', true),
+    ('behemoth-beneath-the-dying-sky', 'Beneath the Dying Sky', 'Behemoth', null,
+     'ALBUM', 81,
+     'Death Metal', 'death-metal', 'Nuclear Blast', null,
+     'Death metal extremo grabado entre Poznan y Los Ángeles.', false),
+    ('powerwolf-wolves-at-the-gate', 'Wolves at the Gate', 'Powerwolf', null,
+     'ALBUM', 88,
+     'Power Metal', 'power-metal', 'Napalm Records', null,
+     'Himnos power metal para estadios y festivales.', false),
+    ('insomnium-the-last-ember', 'The Last Ember', 'Insomnium', null,
+     'EP', 95,
+     'Death Metal', 'death-metal', 'Century Media', null,
+     'EP melódico con tres temas nuevos y un directo.', false),
+    ('rammstein-neon-wasteland', 'Neon Wasteland', 'Rammstein', null,
+     'ALBUM', 102,
+     'Metal Industrial', 'metal-industrial', 'Universal Music', null,
+     'Metal industrial con producción de Till Lindemann y Olsen Involtini.', true),
+    ('lamb-of-god-tides-of-rust', 'Tides of Rust', 'Lamb of God', null,
+     'ALBUM', 109,
+     'Groove Metal', 'groove-metal', 'Nuclear Blast', null,
+     'Groove metal sureño con riffs afilados.', false),
+    ('eluveitie-a-thousand-winters', 'A Thousand Winters', 'Eluveitie', null,
+     'EP', 116,
+     'Folk Metal', 'folk-metal', 'Nuclear Blast', null,
+     'Folk metal con instrumentos tradicionales suizos.', false),
+    ('within-temptation-the-hollow-crown', 'The Hollow Crown', 'Within Temptation', null,
+     'ALBUM', 123,
+     'Metal Sinfónico', 'metal-sinfonico', 'Music On Vinyl', null,
+     'Metal sinfónico con orquesta y coros épicos.', false),
+    ('napalm-death-terminal-velocity', 'Terminal Velocity', 'Napalm Death', null,
+     'SINGLE', 130,
+     'GrindCore', 'grindcore', 'Century Media', null,
+     'Single de grindcore de menos de tres minutos.', false),
     ('candlemass-ancient-dreams-live', 'Ancient Dreams (Live)', 'Candlemass', null,
      'LIVE', -2,
      'Doom Metal', 'doom-metal', 'Napalm Records', null,
@@ -347,7 +391,18 @@ from (values
        genre, genre_slug, label, listen_url, notes, featured)
 cross join seed
 left join bands b on b.slug = v.band_slug
-on conflict (slug) do nothing;
+on conflict (slug) do update
+set title = excluded.title,
+    artist_name = excluded.artist_name,
+    band_id = excluded.band_id,
+    type = excluded.type,
+    release_date = excluded.release_date,
+    genre = excluded.genre,
+    genre_slug = excluded.genre_slug,
+    label = excluded.label,
+    listen_url = excluded.listen_url,
+    notes = excluded.notes,
+    featured = excluded.featured;
 
 -- ---------------------------------------------------------------------
 -- Etiquetas retiradas
