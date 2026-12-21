@@ -10,4 +10,6 @@ public interface ArticleRevisionRepository extends JpaRepository<ArticleRevision
     List<ArticleRevision> findByArticleIdOrderByCreatedAtDesc(Long articleId);
 
     Optional<ArticleRevision> findByIdAndArticleId(Long id, Long articleId);
+
+    boolean existsByEditorId(Long editorId);
 }

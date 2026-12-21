@@ -57,7 +57,15 @@ public enum ErrorCode {
 
     // Contactos de prensa
     PRESS_CONTACTS_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "PRESS-001",
-            "Los contactos de prensa no están disponibles");
+            "Los contactos de prensa no están disponibles"),
+
+    // Perfiles de redacción
+    USER_NOT_FOUND(HttpStatus.NOT_FOUND, "USER-001", "Perfil no encontrado"),
+    USER_EMAIL_ALREADY_EXISTS(HttpStatus.CONFLICT, "USER-002", "Ya existe un perfil con ese correo"),
+    USER_SELF_ACTION(HttpStatus.BAD_REQUEST, "USER-003", "No puedes aplicar esta acción a tu propio perfil"),
+    USER_PROTECTED(HttpStatus.CONFLICT, "USER-004", "Los perfiles administradores no se pueden eliminar"),
+    USER_IN_USE(HttpStatus.CONFLICT, "USER-005", "El perfil tiene contenido asociado"),
+    USER_LAST_ADMIN(HttpStatus.CONFLICT, "USER-006", "Debe quedar al menos un administrador activo");
 
     private final HttpStatus status;
     private final String code;

@@ -25,6 +25,8 @@ public interface ArticleRepository extends JpaRepository<Article, Long>,
 
     boolean existsByCoverMediaId(Long mediaId);
 
+    boolean existsByAuthorId(Long authorId);
+
     @Query("""
             select distinct a
             from Article a

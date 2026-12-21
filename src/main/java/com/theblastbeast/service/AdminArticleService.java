@@ -6,6 +6,7 @@ import com.theblastbeast.domain.entity.ArticleStatus;
 import com.theblastbeast.domain.entity.Band;
 import com.theblastbeast.domain.entity.Category;
 import com.theblastbeast.domain.entity.MediaAsset;
+import com.theblastbeast.domain.entity.Role;
 import com.theblastbeast.domain.entity.Tag;
 import com.theblastbeast.domain.entity.User;
 import com.theblastbeast.domain.vo.AdminArticleDetail;
@@ -78,7 +79,8 @@ public class AdminArticleService {
                 ? DEFAULT_PAGE_SIZE
                 : Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
 
-        Specification<Article> specification = buildSpecification(status, q);
+        Long authorId = isAdmin() ? null : currentUserProvider.id();
+        Specification<Article> specification = buildSpecification(status, q, authorId);
         Page<Article> result = articleRepository.findAll(specification,
                 PageRequest.of(safePage, safeSize,
                         Sort.by(Sort.Order.desc("updatedAt"), Sort.Order.desc("id"))));
@@ -97,7 +99,7 @@ public class AdminArticleService {
 
     @Transactional(readOnly = true)
     public AdminArticleDetail get(Long id) {
-        return toDetail(find(id));
+        return toDetail(findForView(id));
     }
 
     @Transactional
@@ -121,7 +123,7 @@ public class AdminArticleService {
     @Transactional
     public AdminArticleDetail update(Long id, ArticleWriteRequest request) {
         log.debug("INIT - AdminArticleService -> update() - id={}", id);
-        Article article = find(id);
+        Article article = findForEdit(id);
         User editor = userRepository.getReferenceById(currentUserProvider.id());
 
         saveRevision(article, editor);
@@ -138,6 +140,7 @@ public class AdminArticleService {
 
     @Transactional
     public void delete(Long id) {
+        requireAdmin();
         Article article = find(id);
         MediaAsset cover = article.getCoverMedia();
         articleRepository.delete(article);
@@ -149,7 +152,7 @@ public class AdminArticleService {
     @Transactional
     public AdminArticleDetail uploadCover(Long id, MultipartFile file, String altText, String credit) {
         log.debug("INIT - AdminArticleService -> uploadCover() - id={}", id);
-        Article article = find(id);
+        Article article = findForEdit(id);
         MediaAsset previous = article.getCoverMedia();
         MediaAsset cover = mediaService.upload(file, coverAlt(article, altText), credit);
         article.setCoverMedia(cover);
@@ -163,7 +166,7 @@ public class AdminArticleService {
 
     @Transactional
     public AdminArticleDetail updateCover(Long id, MediaUpdateRequest request) {
-        Article article = find(id);
+        Article article = findForEdit(id);
         MediaAsset cover = article.getCoverMedia();
         if (cover == null) {
             throw new BusinessException(ErrorCode.MEDIA_NOT_FOUND);
@@ -174,7 +177,7 @@ public class AdminArticleService {
 
     @Transactional
     public AdminArticleDetail removeCover(Long id) {
-        Article article = find(id);
+        Article article = findForEdit(id);
         MediaAsset cover = article.getCoverMedia();
         if (cover != null) {
             article.setCoverMedia(null);
@@ -187,6 +190,7 @@ public class AdminArticleService {
 
     @Transactional
     public AdminArticleDetail publish(Long id) {
+        requireAdmin();
         Article article = find(id);
         ensureReady(article);
         article.setStatus(ArticleStatus.PUBLISHED);
@@ -200,6 +204,7 @@ public class AdminArticleService {
 
     @Transactional
     public AdminArticleDetail unpublish(Long id) {
+        requireAdmin();
         Article article = find(id);
         article.setStatus(ArticleStatus.DRAFT);
         articleRepository.save(article);
@@ -209,6 +214,7 @@ public class AdminArticleService {
 
     @Transactional
     public AdminArticleDetail archive(Long id) {
+        requireAdmin();
         Article article = find(id);
         article.setStatus(ArticleStatus.ARCHIVED);
         articleRepository.save(article);
@@ -218,7 +224,7 @@ public class AdminArticleService {
 
     @Transactional(readOnly = true)
     public List<ArticleRevisionResponse> revisions(Long id) {
-        find(id);
+        findForView(id);
         return revisionRepository.findByArticleIdOrderByCreatedAtDesc(id).stream()
                 .map(mapper::toRevision)
                 .toList();
@@ -226,7 +232,7 @@ public class AdminArticleService {
 
     @Transactional
     public AdminArticleDetail restore(Long id, Long revisionId) {
-        Article article = find(id);
+        Article article = findForEdit(id);
         ArticleRevision revision = revisionRepository.findByIdAndArticleId(revisionId, id)
                 .orElseThrow(() -> new BusinessException(ErrorCode.ARTICLE_REVISION_NOT_FOUND));
         User editor = userRepository.getReferenceById(currentUserProvider.id());
@@ -401,6 +407,51 @@ public class AdminArticleService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.ARTICLE_NOT_FOUND));
     }
 
+    /**
+     * Solo los administradores pueden publicar, despublicar, archivar, eliminar
+     * o generar difusión social. Los redactores quedan limitados a sus borradores.
+     */
+    public void requireAdmin() {
+        if (!isAdmin()) {
+            throw new BusinessException(ErrorCode.ACCESS_DENIED,
+                    "Esta acción solo está disponible para administradores");
+        }
+    }
+
+    private boolean isAdmin() {
+        return currentUserProvider.principal().role() == Role.ADMIN;
+    }
+
+    private Article findForView(Long id) {
+        Article article = find(id);
+        if (!isAdmin() && !belongsToCurrentUser(article)) {
+            throw new BusinessException(ErrorCode.ACCESS_DENIED,
+                    "Solo puedes consultar tus propios artículos");
+        }
+        return article;
+    }
+
+    private Article findForEdit(Long id) {
+        Article article = find(id);
+        if (isAdmin()) {
+            return article;
+        }
+        if (!belongsToCurrentUser(article)) {
+            throw new BusinessException(ErrorCode.ACCESS_DENIED,
+                    "Solo puedes editar tus propios artículos");
+        }
+        if (article.getStatus() != ArticleStatus.DRAFT) {
+            throw new BusinessException(ErrorCode.ACCESS_DENIED,
+                    "Solo puedes editar borradores; pide a un administrador que lo reabra");
+        }
+        return article;
+    }
+
+    private boolean belongsToCurrentUser(Article article) {
+        return article.getAuthor() != null
+                && currentUserProvider.id().equals(article.getAuthor().getId());
+    }
+
     private AdminArticleSummary toSummary(Article article) {
         AdminArticleSummary summary = mapper.toSummary(article);
         summary.setCover(mediaService.toSummary(article.getCoverMedia()));
@@ -413,9 +464,12 @@ public class AdminArticleService {
         return detail;
     }
 
-    private Specification<Article> buildSpecification(AdminArticleStatus status, String q) {
+    private Specification<Article> buildSpecification(AdminArticleStatus status, String q, Long authorId) {
         return (root, query, criteriaBuilder) -> {
             List<Predicate> predicates = new ArrayList<>();
+            if (authorId != null) {
+                predicates.add(criteriaBuilder.equal(root.get("author").get("id"), authorId));
+            }
             if (status != null) {
                 predicates.add(criteriaBuilder.equal(root.get("status"),
                         ArticleStatus.valueOf(status.name())));

@@ -61,7 +61,15 @@ public class SecurityConfig {
                         .permitAll()
                         .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info").permitAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
-                        .requestMatchers("/api/v1/admin/**", "/api/v1/auth/me", "/api/v1/auth/password")
+                        // Los redactores solo necesitan el catálogo de categorías y
+                        // redactar sus propios borradores; el resto del panel es de administración.
+                        .requestMatchers(HttpMethod.GET, "/api/v1/admin/categories")
+                        .hasAnyRole("ADMIN", "EDITOR")
+                        .requestMatchers("/api/v1/admin/articles/**")
+                        .hasAnyRole("ADMIN", "EDITOR")
+                        .requestMatchers("/api/v1/admin/**")
+                        .hasRole("ADMIN")
+                        .requestMatchers("/api/v1/auth/me", "/api/v1/auth/password")
                         .authenticated()
                         .anyRequest().authenticated())
                 .exceptionHandling(handler -> handler

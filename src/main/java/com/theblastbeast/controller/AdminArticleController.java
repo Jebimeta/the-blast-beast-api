@@ -106,6 +106,7 @@ public class AdminArticleController implements AdminArticlesApiDelegate {
 
     @Override
     public ResponseEntity<SocialSummaryResponse> generateArticleSocialSummary(Long id) {
+        adminArticleService.requireAdmin();
         return ResponseEntity.ok(socialSummaryService.generate(id));
     }
 }
