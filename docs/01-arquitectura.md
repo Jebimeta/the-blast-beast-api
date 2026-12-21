@@ -273,7 +273,7 @@ web/src/app/
 │   ├── auth/         # adminGuard
 │   ├── seo/          # SeoService (title, meta, canonical, OG, JSON-LD), SITE_URL
 │   └── format.ts
-├── layout/           # header con buscador y navegación estática (Inicio · Noticias · Lanzamientos · Agenda), footer
+├── layout/           # header con buscador y navegación estática (Inicio · Noticias · Lanzamientos · Agenda), footer, esqueleto de carga
 ├── features/
 │   ├── admin/        # login, layout, artículos, editor, radar, agenda, contactos y cuenta
 │   ├── agenda/       # agenda pública + resolvers
@@ -297,6 +297,9 @@ web/src/app/
   `/lanzamientos` (convierte `page` 0-based en `pagina` 1-based y descarta `mes`), cualquier
   otra `/categorias/:slug` → `/articulos` conservando `page` y el resto de parámetros, y
   `/radar` → `/lanzamientos`.
+- Las navegaciones cliente que tardan más de 180 ms muestran un **esqueleto de carga**
+  (`layout/page-skeleton`) con la forma del destino (tarjetas, tabla o artículo); se
+  desactiva en `/admin`, que ya tiene estados de carga propios.
 - Estado con **signals**; RxJS solo para HTTP y eventos.
 - `OnPush` en todos los componentes.
 - `authInterceptor` adjunta el `Bearer` solo a endpoints privados, refresca una vez si ha

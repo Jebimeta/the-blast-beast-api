@@ -1,10 +1,11 @@
 # M4 — Calidad: integración real, e2e, accesibilidad y rendimiento
 
-> Estado: actualizado el 2026-12-19; tests unitarios, integración y e2e verificados tras
-> acotar Lanzamientos a los vigentes desde hoy (el histórico queda en el panel editorial). La
-> CI de la web volvió a ejecutar Lighthouse después del cambio y superó los umbrales; las
-> cifras detalladas de Lighthouse son de la última ejecución local anterior a la
-> reorganización. Este documento describe lo que hay construido, no lo que se planea.
+> Estado: actualizado el 2026-12-21; tests unitarios, integración y e2e verificados tras
+> acotar Lanzamientos a los vigentes desde hoy (el histórico queda en el panel editorial) y
+> añadir el esqueleto de carga a las navegaciones lentas. La CI de la web volvió a ejecutar
+> Lighthouse después del cambio de Lanzamientos y superó los umbrales; las cifras detalladas
+> de Lighthouse son de la última ejecución local anterior a la reorganización. Este documento
+> describe lo que hay construido, no lo que se planea.
 
 ## Alcance
 
@@ -17,7 +18,7 @@ en CI, así que una regresión rompe el build.
 |---|---|---|
 | Integración backend | Testcontainers + Failsafe | PostgreSQL 17 real, 75 tests |
 | Cobertura | JaCoCo | Líneas de `com.theblastbeast.service` ≥ 70 % |
-| E2E | Playwright | 32 tests sobre el stack completo |
+| E2E | Playwright | 33 tests sobre el stack completo |
 | Accesibilidad | `@axe-core/playwright` | WCAG 2.1 AA, 0 violaciones |
 | Rendimiento y SEO | Lighthouse CI | Móvil: 90 / 95 / 90 / 95 |
 
@@ -93,7 +94,7 @@ permite apuntar a otro entorno.
 
 | Spec | Tests | Contenido |
 |---|---|---|
-| `e2e/public.spec.ts` | 14 | Portada y navegación estática, cinta, volver arriba, detalle, Noticias con todos los artículos publicados sin filtro por categoría, redirects heredados (`/categorias/*`, `/radar`), Lanzamientos (desplegable de género con «Todos» y 16 géneros, tabla con columna Tipo sin filtro de formato, paginación, estados e ICS), búsqueda, agenda, 404 real, 404 con buscador/aleatorio, estáticas, sitemap/robots/feed global y `301` de feeds antiguos |
+| `e2e/public.spec.ts` | 15 | Portada y navegación estática, cinta, volver arriba, detalle, Noticias con todos los artículos publicados sin filtro por categoría, esqueleto de carga con una respuesta de API retrasada, redirects heredados (`/categorias/*`, `/radar`), Lanzamientos (desplegable de género con «Todos» y 16 géneros, tabla con columna Tipo sin filtro de formato, paginación, estados e ICS), búsqueda, agenda, 404 real, 404 con buscador/aleatorio, estáticas, sitemap/robots/feed global y `301` de feeds antiguos |
 | `e2e/admin.spec.ts` | 6 | Login obligatorio, ciclo crear→clasificar a mano→publicar→verificar→borrar, CRUD del radar con selector de género y aparición en Lanzamientos, filtros, contactos de prensa y agenda editorial |
 | `e2e/a11y.spec.ts` | 12 | axe sobre 11 páginas públicas (incluidas Noticias y Lanzamientos), login y panel autenticado |
 
