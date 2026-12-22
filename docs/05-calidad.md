@@ -1,7 +1,9 @@
 # M4 — Calidad: integración real, e2e, accesibilidad y rendimiento
 
-> Estado: actualizado el 2026-12-21; tests unitarios, integración y e2e verificados tras
-> añadir los perfiles con rol (`ADMIN`/`EDITOR`), la gestión de redactores y los límites de
+> Estado: actualizado el 2026-12-22; tests unitarios, integración y e2e verificados tras
+> añadir la portada sin artículos repetidos, la limpieza de datos de los e2e en `finally`
+> (también si un test falla) y retirar los artículos de prueba de la base local. Se mantienen
+> los perfiles con rol (`ADMIN`/`EDITOR`), la gestión de redactores y los límites de
 > redacción por rol, además del esqueleto de carga y Lanzamientos acotado a los vigentes. La
 > CI de la web volvió a ejecutar Lighthouse después de los últimos cambios y superó los
 > umbrales; las cifras detalladas de Lighthouse son de la última ejecución local anterior a
@@ -96,21 +98,25 @@ permite apuntar a otro entorno.
 
 | Spec | Tests | Contenido |
 |---|---|---|
-| `e2e/public.spec.ts` | 15 | Portada y navegación estática, cinta, volver arriba, detalle, Noticias con todos los artículos publicados sin filtro por categoría, esqueleto de carga con una respuesta de API retrasada, redirects heredados (`/categorias/*`, `/radar`), Lanzamientos (desplegable de género con «Todos» y 16 géneros, tabla con columna Tipo sin filtro de formato, paginación, estados e ICS), búsqueda, agenda, 404 real, 404 con buscador/aleatorio, estáticas, sitemap/robots/feed global y `301` de feeds antiguos |
-| `e2e/admin.spec.ts` | 7 | Login obligatorio, ciclo crear→clasificar a mano→publicar→verificar→borrar, CRUD del radar con selector de género y aparición en Lanzamientos, filtros, contactos de prensa, agenda editorial y flujo de roles: el administrador crea un redactor en `/admin/redactores`, el redactor solo ve «Mis artículos»/«Cuenta» y es redirigido desde `/admin/radar`, crea un borrador con portada sin botones editoriales ni panel de difusión, la API le responde `403` en publicar y secciones de administración y `200` en sus artículos, el administrador publica, el redactor lo ve en solo lectura y el administrador elimina el artículo y el perfil |
+| `e2e/public.spec.ts` | 15 | Portada y navegación estática, portada sin artículos repetidos entre titular, secundarios y últimas (máximo seis tarjetas en últimas), cinta, volver arriba, detalle, Noticias con todos los artículos publicados sin filtro por categoría, esqueleto de carga con una respuesta de API retrasada, redirects heredados (`/categorias/*`, `/radar`), Lanzamientos (desplegable de género con «Todos» y 16 géneros, tabla con columna Tipo sin filtro de formato, paginación, estados e ICS), búsqueda, agenda, 404 real, 404 con buscador/aleatorio, estáticas, sitemap/robots/feed global y `301` de feeds antiguos |
+| `e2e/admin.spec.ts` | 7 | Login obligatorio, ciclo crear→clasificar a mano→publicar→verificar→borrar, CRUD del radar con selector de género y aparición en Lanzamientos, filtros, contactos de prensa, agenda editorial y flujo de roles: el administrador crea un redactor en `/admin/redactores`, el redactor solo ve «Mis artículos»/«Cuenta» y es redirigido desde `/admin/radar`, crea un borrador con portada sin botones editoriales ni panel de difusión, la API le responde `403` en publicar y secciones de administración y `200` en sus artículos, el administrador publica, el redactor lo ve en solo lectura y el administrador elimina el artículo y el perfil. Los tests que crean artículo, lanzamiento o perfil limpian en `finally` por la API de administración aunque fallen antes del borrado por la UI |
 | `e2e/a11y.spec.ts` | 12 | axe sobre 11 páginas públicas (incluidas Noticias y Lanzamientos), login y panel autenticado (incluida `/admin/redactores`) |
 
 Detalles que hacen la suite fiable:
 
 - El test editorial crea un artículo con marca de tiempo, escribe banda y etiqueta a mano,
   sube una portada, comprueba que aparece en el portal con su imagen y que el enlace de la
-  banda lleva a `/bandas/metallica` con el artículo listado, y **lo borra al final**; si
-  falla antes, deja rastro y hay que limpiarlo a mano. Tras el borrado verifica que la
-  portada ya no se sirve.
+  banda lleva a `/bandas/metallica` con el artículo listado, y **lo borra al final** por la
+  UI. Tras el borrado verifica que la portada ya no se sirve.
+- La limpieza no depende de que el flujo llegue al final: artículo, lanzamiento y perfil se
+  borran en un bloque `finally` mediante la API de administración (el artículo se localiza
+  por su `id` o, si aún no se conoce, por su título). Así un fallo intermedio no deja restos
+  en la base.
 - El test de roles crea un redactor y un borrador con marca de tiempo, usa un segundo
   contexto de navegador para la sesión del redactor y, al final, el administrador elimina
   el artículo y después el perfil. Como el perfil no se puede borrar mientras tenga
-  artículos (`USER-005`), el orden de limpieza importa.
+  artículos (`USER-005`), el orden de limpieza importa; el `finally` cierra el contexto del
+  redactor y borra primero el artículo y después el perfil.
 - Los tests de accesibilidad recorren las rutas principales y el panel autenticado, no
   solo una página de muestra.
 - En CI, `retries: 1` y `workers: 2`; en local también 2 workers, porque axe y el SSR son intensivos en CPU.
