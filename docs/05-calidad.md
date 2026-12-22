@@ -2,12 +2,13 @@
 
 > Estado: actualizado el 2026-12-22; tests unitarios, integración y e2e verificados tras
 > añadir la portada sin artículos repetidos, la limpieza de datos de los e2e en `finally`
-> (también si un test falla) y retirar los artículos de prueba de la base local. Se mantienen
-> los perfiles con rol (`ADMIN`/`EDITOR`), la gestión de redactores y los límites de
-> redacción por rol, además del esqueleto de carga y Lanzamientos acotado a los vigentes. La
-> CI de la web volvió a ejecutar Lighthouse después de los últimos cambios y superó los
-> umbrales; las cifras detalladas de Lighthouse son de la última ejecución local anterior a
-> la reorganización. Este documento describe lo que hay construido, no lo que se planea.
+> (también si un test falla), retirar los artículos de prueba de la base local y completar
+> el responsive de Lanzamientos, la cinta de «Última hora» y la navegación, con proyecto
+> móvil de Playwright incluido. Se mantienen los perfiles con rol (`ADMIN`/`EDITOR`), la
+> gestión de redactores y los límites de redacción por rol, además del esqueleto de carga y
+> Lanzamientos acotado a los vigentes. La última pasada local de Lighthouse (2026-12-22)
+> superó todos los umbrales; las cifras detalladas son de esa ejecución. Este documento
+> describe lo que hay construido, no lo que se planea.
 
 ## Alcance
 
@@ -20,7 +21,7 @@ en CI, así que una regresión rompe el build.
 |---|---|---|
 | Integración backend | Testcontainers + Failsafe | PostgreSQL 17 real, 85 tests |
 | Cobertura | JaCoCo | Líneas de `com.theblastbeast.service` ≥ 70 % |
-| E2E | Playwright | 34 tests sobre el stack completo |
+| E2E | Playwright | 39 tests sobre el stack completo (35 escritorio + 4 móvil) |
 | Accesibilidad | `@axe-core/playwright` | WCAG 2.1 AA, 0 violaciones |
 | Rendimiento y SEO | Lighthouse CI | Móvil: 90 / 95 / 90 / 95 |
 
@@ -98,9 +99,10 @@ permite apuntar a otro entorno.
 
 | Spec | Tests | Contenido |
 |---|---|---|
-| `e2e/public.spec.ts` | 15 | Portada y navegación estática, portada sin artículos repetidos entre titular, secundarios y últimas (máximo seis tarjetas en últimas), cinta, volver arriba, detalle, Noticias con todos los artículos publicados sin filtro por categoría, esqueleto de carga con una respuesta de API retrasada, redirects heredados (`/categorias/*`, `/radar`), Lanzamientos (desplegable de género con «Todos» y 16 géneros, tabla con columna Tipo sin filtro de formato, paginación, estados e ICS), búsqueda, agenda, 404 real, 404 con buscador/aleatorio, estáticas, sitemap/robots/feed global y `301` de feeds antiguos |
+| `e2e/public.spec.ts` | 16 | Portada y navegación estática, portada sin artículos repetidos entre titular, secundarios y últimas (máximo seis tarjetas en últimas), cinta con pausa/play, hover/focus y `prefers-reduced-motion`, volver arriba, detalle, Noticias con todos los artículos publicados sin filtro por categoría, esqueleto de carga con una respuesta de API retrasada, redirects heredados (`/categorias/*`, `/radar`), Lanzamientos (desplegable de género con «Todos» y 16 géneros, tabla con columna Tipo sin filtro de formato, paginación, estados e ICS), cabecera con secciones/buscador y tabla de Lanzamientos sin scroll horizontal a 768 y 905 px, búsqueda, agenda, 404 real, 404 con buscador/aleatorio, estáticas, sitemap/robots/feed global y `301` de feeds antiguos |
 | `e2e/admin.spec.ts` | 7 | Login obligatorio, ciclo crear→clasificar a mano→publicar→verificar→borrar, CRUD del radar con selector de género y aparición en Lanzamientos, filtros, contactos de prensa, agenda editorial y flujo de roles: el administrador crea un redactor en `/admin/redactores`, el redactor solo ve «Mis artículos»/«Cuenta» y es redirigido desde `/admin/radar`, crea un borrador con portada sin botones editoriales ni panel de difusión, la API le responde `403` en publicar y secciones de administración y `200` en sus artículos, el administrador publica, el redactor lo ve en solo lectura y el administrador elimina el artículo y el perfil. Los tests que crean artículo, lanzamiento o perfil limpian en `finally` por la API de administración aunque fallen antes del borrado por la UI |
 | `e2e/a11y.spec.ts` | 12 | axe sobre 11 páginas públicas (incluidas Noticias y Lanzamientos), login y panel autenticado (incluida `/admin/redactores`) |
+| `e2e/mobile.spec.ts` | 4 | Proyecto `mobile-chromium` (Pixel 7, solo Chromium): portada con menú hamburguesa, buscador, cinta sin recorte y pausa/play; Lanzamientos con tarjetas móviles, filtro, paginación, ids únicos, axe y sin scroll horizontal; Agenda con calendario, filtros y paginación; detalle con lectura, relacionadas y cinta, sin scroll horizontal |
 
 Detalles que hacen la suite fiable:
 
@@ -118,7 +120,11 @@ Detalles que hacen la suite fiable:
   artículos (`USER-005`), el orden de limpieza importa; el `finally` cierra el contexto del
   redactor y borra primero el artículo y después el perfil.
 - Los tests de accesibilidad recorren las rutas principales y el panel autenticado, no
-  solo una página de muestra.
+  solo una página de muestra; el proyecto móvil audita además las tarjetas de Lanzamientos
+  con axe.
+- Playwright separa la suite de escritorio (`chromium`) del proyecto móvil
+  (`mobile-chromium`, dispositivo Pixel 7 con Chromium). El spec móvil se acota a portada,
+  Lanzamientos, Agenda y detalle para no duplicar toda la suite; CI solo instala Chromium.
 - En CI, `retries: 1` y `workers: 2`; en local también 2 workers, porque axe y el SSR son intensivos en CPU.
 - Playwright genera `playwright-report/` y guarda traza, captura y vídeo solo cuando algo
   falla. Ambos directorios están en `.gitignore`.
@@ -142,7 +148,10 @@ Lo que se corrigió al medir:
 - El editor ya no expone la ruta retirada `/admin/medios`.
 
 También se mantienen el enlace "Saltar al contenido", los landmarks (`header`, `nav`,
-`main`, `footer`), el foco visible y los `aria-label` de la navegación.
+`main`, `footer`), el foco visible y los `aria-label` de la navegación. La cinta «Última
+hora» añade un botón visible de pausa/play (WCAG 2.2.2) con etiqueta accesible dinámica,
+mantiene la pausa en hover y foco dentro de la cinta y oculta animación y control con
+`prefers-reduced-motion`.
 
 ## Rendimiento con Lighthouse
 
@@ -161,20 +170,18 @@ ejecuciones (arranque en frío de SSR, JIT de la API, cachés vacías): la misma
 puede dar 0,73 y 0,97 seguidas. Con `numberOfRuns: 5` y `aggregationMethod: 'median'` el
 resultado no lo decide un pico puntual, pero una regresión real sigue suspendiendo.
 
-Mediana de la última ejecución local completa (medida antes de la reorganización de
-diciembre de 2026):
+Mediana de la última ejecución local completa (2026-12-22, posterior al responsive de
+Lanzamientos, la cinta de «Última hora» y la navegación):
 
 | URL | Performance | A11y | Buenas prácticas | SEO |
 |---|---|---|---|---|
-| `/` | 0,92 | 1,00 | 1,00 | 1,00 |
-| `/articulos` | 0,92 | 0,98 | 1,00 | 1,00 |
-| `/articulos/metallica-anuncia-gira-europea-2027` | 0,96 | 1,00 | 1,00 | 1,00 |
-| `/sobre` | 0,96 | 1,00 | 1,00 | 1,00 |
+| `/` | 0,94 | 1,00 | 1,00 | 1,00 |
+| `/articulos` | 0,97 | 1,00 | 1,00 | 1,00 |
+| `/articulos/metallica-anuncia-gira-europea-2027` | 0,92 | 1,00 | 1,00 | 1,00 |
+| `/sobre` | 1,00 | 1,00 | 1,00 | 1,00 |
 
-Las cifras son de la última ejecución local anterior a la nueva tabla de Lanzamientos, a
-Noticias sin filtro por categoría y a la navegación estática. La workflow Web reejecutó
-Lighthouse CI sobre el stack limpio tras la reorganización (2026-12-18) y superó todos los
-umbrales; cuando se repita en local, actualizar la tabla con las nuevas medianas.
+La pasada local del 2026-12-22 superó todas las aserciones y la workflow Web reejecuta
+Lighthouse CI sobre el stack limpio tras cada cambio.
 
 ### Lo que costó llegar ahí
 
