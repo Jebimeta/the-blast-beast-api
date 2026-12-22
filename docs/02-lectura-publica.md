@@ -181,9 +181,12 @@ Detalles de implementación:
 - La navegación es estática (Inicio · Noticias · Lanzamientos · Agenda): no hay store de
   categorías ni carga inicial que dependa de la API.
 - `PAGE_SIZE = 9` en Noticias; Lanzamientos usa `RELEASES_PAGE_SIZE = 6` y la agenda `PAGE_SIZE = 6`; la búsqueda usa 12.
-- En Lanzamientos, `genero` y `pagina` (1-based) viven en query params; en Noticias el query
-  param es `page` (0-based, se omite en la primera página). Son enlazables y sobreviven a la
-  recarga. El parámetro heredado `tipo` se ignora en la web.
+- En Lanzamientos, `genero` y `pagina` (1-based) viven en query params; en Noticias los
+  query params son `page` (0-based, se omite en la primera página) y `tag` (slug normalizado
+  que se envía a la API). Las etiquetas del detalle enlazan a `/articulos?tag=<slug>`; el
+  listado muestra un chip con la etiqueta activa, «Quitar filtro», un estado vacío propio y
+  conserva `tag` al paginar. Son enlazables y sobreviven a la recarga. El parámetro heredado
+  `tipo` se ignora en la web.
 - En Lanzamientos, el género es un `<select id="releases-genre">` con «Todos» (valor vacío)
   por defecto y los 16 géneros del catálogo declarado en `RELEASE_GENRES`; no hay filtro de
   formato: el tipo se muestra como etiqueta en la columna «Tipo» de la tabla. Al cambiar el
@@ -195,8 +198,9 @@ Detalles de implementación:
 ## SEO y códigos de estado
 
 - `SeoService` centraliza title, description, canonical, OG, Twitter y JSON-LD. En Noticias
-  el canonical es `/articulos` (o `?page=N`); en Lanzamientos conserva `genero` y `pagina`;
-  ambos publican `BreadcrumbList`, y Lanzamientos añade `ItemList`.
+  el canonical es `/articulos` (o `?page=N`, y `?tag=<slug>` si hay etiqueta activa, que
+  también adapta título y descripción); en Lanzamientos conserva `genero` y `pagina`; ambos
+  publican `BreadcrumbList`, y Lanzamientos añade `ItemList`.
 - `noindex,follow` en búsqueda, agenda filtrada, 404 y 410; sin canonical en esas páginas.
 - `RESPONSE_INIT` fija el status HTTP real en SSR (`404`/`410`), no solo el contenido.
 - `SITE_BASE_URL` construye canonical y OG absolutos en SSR.

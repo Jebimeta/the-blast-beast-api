@@ -113,8 +113,10 @@ Los feeds por categoría desaparecieron de la API y de `FeedService`. Las URLs a
 `SeoService` centraliza todo lo que va en el `<head>`:
 
 - `<title>`, `description` y canonical. En Noticias (`/articulos`) el canonical conserva
-  `?page=N` (la página 0 omite `?page`) para no colapsar páginas distintas. En Lanzamientos
-  (`/lanzamientos`) conserva `genero` y `pagina` (1-based) solo cuando están presentes.
+  `?page=N` (la página 0 omite `?page`) y `?tag=<slug>` cuando hay filtro por etiqueta, para
+  no colapsar páginas distintas; el título y la descripción se adaptan a la etiqueta. En
+  Lanzamientos (`/lanzamientos`) conserva `genero` y `pagina` (1-based) solo cuando están
+  presentes.
 - Open Graph (`og:site_name`, `og:locale`, `og:type`, `og:url`, `og:title`,
   `og:description`, `og:image`) y Twitter Card.
 - En artículos: `article:published_time`, `article:modified_time`, `article:section` y
@@ -225,7 +227,9 @@ Verificación en Docker a través de Caddy (`http://localhost:8088`):
   cuando están presentes. Con filtro de género, la descripción SEO usa la etiqueta canónica
   del catálogo.
 - `/articulos` (Noticias): título «Todas las noticias — The Blast Beast», `BreadcrumbList`
-  Inicio → Noticias y canonical `/articulos?page=N` (la página 0 omite `?page`).
+  Inicio → Noticias y canonical `/articulos?page=N` (la página 0 omite `?page`). Con
+  `?tag=<slug>` el título pasa a «Noticias sobre «Etiqueta» — The Blast Beast», la
+  descripción se adapta y el canonical conserva `tag` y `page`.
 - `/agenda`: 200, `ItemList` con los conciertos de la página y `BreadcrumbList`; canonical
   en la agenda sin filtros y `noindex` sin canonical cuando hay filtros. No hay ficha de
   detalle: los enlaces del listado apuntan a `/agenda#slug`.

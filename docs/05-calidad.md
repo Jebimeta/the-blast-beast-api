@@ -3,10 +3,11 @@
 > Estado: actualizado el 2026-12-22; tests unitarios, integración y e2e verificados tras
 > añadir la portada sin artículos repetidos y sus bloques de próximos lanzamientos y
 > conciertos, la limpieza de datos de los e2e en `finally` (también si un test falla),
-> retirar los artículos de prueba de la base local y completar el responsive de
+> retirar los artículos de prueba de la base local, completar el responsive de
 > Lanzamientos, la cinta de «Última hora» y la navegación, con proyecto móvil de Playwright
-> incluido. Se mantienen los perfiles con rol (`ADMIN`/`EDITOR`), la gestión de redactores y
-> los límites de redacción por rol, además del esqueleto de carga y Lanzamientos acotado a
+> incluido, y cerrar la prioridad 4 (tiempo de lectura, etiquetas clicables y compartir en
+> el detalle). Se mantienen los perfiles con rol (`ADMIN`/`EDITOR`), la gestión de redactores
+> y los límites de redacción por rol, además del esqueleto de carga y Lanzamientos acotado a
 > los vigentes. La última pasada local de Lighthouse (2026-12-22) superó todos los
 > umbrales; las cifras detalladas son de esa ejecución. Este documento describe lo que hay
 > construido, no lo que se planea.
@@ -22,7 +23,7 @@ en CI, así que una regresión rompe el build.
 |---|---|---|
 | Integración backend | Testcontainers + Failsafe | PostgreSQL 17 real, 85 tests |
 | Cobertura | JaCoCo | Líneas de `com.theblastbeast.service` ≥ 70 % |
-| E2E | Playwright | 40 tests sobre el stack completo (36 escritorio + 4 móvil) |
+| E2E | Playwright | 43 tests sobre el stack completo (39 escritorio + 4 móvil) |
 | Accesibilidad | `@axe-core/playwright` | WCAG 2.1 AA, 0 violaciones |
 | Rendimiento y SEO | Lighthouse CI | Móvil: 90 / 95 / 90 / 95 |
 
@@ -100,10 +101,10 @@ permite apuntar a otro entorno.
 
 | Spec | Tests | Contenido |
 |---|---|---|
-| `e2e/public.spec.ts` | 17 | Portada y navegación estática, portada sin artículos repetidos entre titular, secundarios y últimas (máximo seis tarjetas en últimas), bloques de portada con 3 próximos lanzamientos y 3 próximos conciertos, enlaces a `/lanzamientos` y `/agenda` y salto a `/agenda#<slug>`, cinta con pausa/play, hover/focus y `prefers-reduced-motion`, volver arriba, detalle, Noticias con todos los artículos publicados sin filtro por categoría, esqueleto de carga con una respuesta de API retrasada, redirects heredados (`/categorias/*`, `/radar`), Lanzamientos (desplegable de género con «Todos» y 16 géneros, tabla con columna Tipo sin filtro de formato, paginación, estados e ICS), cabecera con secciones/buscador y tabla de Lanzamientos sin scroll horizontal a 768 y 905 px, búsqueda, agenda, 404 real, 404 con buscador/aleatorio, estáticas, sitemap/robots/feed global y `301` de feeds antiguos |
+| `e2e/public.spec.ts` | 19 | Portada y navegación estática, portada sin artículos repetidos entre titular, secundarios y últimas (máximo seis tarjetas en últimas), bloques de portada con 3 próximos lanzamientos y 3 próximos conciertos, enlaces a `/lanzamientos` y `/agenda` y salto a `/agenda#<slug>`, cinta con pausa/play, hover/focus y `prefers-reduced-motion`, volver arriba, detalle con tiempo de lectura, etiquetas enlazadas, bandas, enlaces sociales, copia del enlace y menú nativo simulado, filtrado de Noticias por etiqueta (título, canonical, chip, «Quitar filtro», estado vacío y paginación con `tag`), Noticias con todos los artículos publicados sin filtro por categoría, esqueleto de carga con una respuesta de API retrasada, redirects heredados (`/categorias/*`, `/radar`), Lanzamientos (desplegable de género con «Todos» y 16 géneros, tabla con columna Tipo sin filtro de formato, paginación, estados e ICS), cabecera con secciones/buscador y tabla de Lanzamientos sin scroll horizontal a 768 y 905 px, búsqueda, agenda, 404 real, 404 con buscador/aleatorio, estáticas, sitemap/robots/feed global y `301` de feeds antiguos |
 | `e2e/admin.spec.ts` | 7 | Login obligatorio, ciclo crear→clasificar a mano→publicar→verificar→borrar, CRUD del radar con selector de género y aparición en Lanzamientos, filtros, contactos de prensa, agenda editorial y flujo de roles: el administrador crea un redactor en `/admin/redactores`, el redactor solo ve «Mis artículos»/«Cuenta» y es redirigido desde `/admin/radar`, crea un borrador con portada sin botones editoriales ni panel de difusión, la API le responde `403` en publicar y secciones de administración y `200` en sus artículos, el administrador publica, el redactor lo ve en solo lectura y el administrador elimina el artículo y el perfil. Los tests que crean artículo, lanzamiento o perfil limpian en `finally` por la API de administración aunque fallen antes del borrado por la UI |
-| `e2e/a11y.spec.ts` | 12 | axe sobre 11 páginas públicas (incluidas Noticias y Lanzamientos), login y panel autenticado (incluida `/admin/redactores`) |
-| `e2e/mobile.spec.ts` | 4 | Proyecto `mobile-chromium` (Pixel 7, solo Chromium): portada con menú hamburguesa, buscador, bloques de próximos lanzamientos y conciertos apilados sin scroll horizontal, cinta sin recorte y pausa/play; Lanzamientos con tarjetas móviles, filtro, paginación, ids únicos, axe y sin scroll horizontal; Agenda con calendario, filtros y paginación; detalle con lectura, relacionadas y cinta, sin scroll horizontal |
+| `e2e/a11y.spec.ts` | 13 | axe sobre 12 páginas públicas (incluidas Noticias, Noticias filtradas por etiqueta y Lanzamientos), login y panel autenticado (incluida `/admin/redactores`) |
+| `e2e/mobile.spec.ts` | 4 | Proyecto `mobile-chromium` (Pixel 7, solo Chromium): portada con menú hamburguesa, buscador, bloques de próximos lanzamientos y conciertos apilados sin scroll horizontal, cinta sin recorte y pausa/play; Lanzamientos con tarjetas móviles, filtro, paginación, ids únicos, axe y sin scroll horizontal; Agenda con calendario, filtros y paginación; detalle con lectura, etiquetas, compartir, relacionadas y cinta y salto a Noticias filtradas por etiqueta, sin scroll horizontal |
 
 Detalles que hacen la suite fiable:
 
@@ -171,14 +172,14 @@ ejecuciones (arranque en frío de SSR, JIT de la API, cachés vacías): la misma
 puede dar 0,73 y 0,97 seguidas. Con `numberOfRuns: 5` y `aggregationMethod: 'median'` el
 resultado no lo decide un pico puntual, pero una regresión real sigue suspendiendo.
 
-Mediana de la última ejecución local completa (2026-12-22, posterior a los bloques de
-próximos lanzamientos y conciertos en la portada):
+Mediana de la última ejecución local completa (2026-12-22, posterior a la prioridad 4:
+tiempo de lectura, etiquetas clicables y compartir):
 
 | URL | Performance | A11y | Buenas prácticas | SEO |
 |---|---|---|---|---|
-| `/` | 0,91 | 1,00 | 1,00 | 1,00 |
-| `/articulos` | 0,93 | 1,00 | 1,00 | 1,00 |
-| `/articulos/metallica-anuncia-gira-europea-2027` | 0,90 | 1,00 | 1,00 | 1,00 |
+| `/` | 0,92 | 1,00 | 1,00 | 1,00 |
+| `/articulos` | 0,98 | 1,00 | 1,00 | 1,00 |
+| `/articulos/metallica-anuncia-gira-europea-2027` | 0,92 | 1,00 | 1,00 | 1,00 |
 | `/sobre` | 1,00 | 1,00 | 1,00 | 1,00 |
 
 La pasada local del 2026-12-22 superó todas las aserciones y la workflow Web reejecuta
