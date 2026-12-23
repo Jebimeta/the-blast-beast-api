@@ -9,8 +9,11 @@ import com.theblastbeast.domain.vo.ArticleWriteRequest;
 import com.theblastbeast.domain.vo.MarkdownPreviewRequest;
 import com.theblastbeast.domain.vo.MarkdownPreviewResponse;
 import com.theblastbeast.domain.vo.MediaUpdateRequest;
+import com.theblastbeast.domain.vo.PreviewLinkResponse;
+import com.theblastbeast.domain.vo.ScheduleArticleRequest;
 import com.theblastbeast.domain.vo.SocialSummaryResponse;
 import com.theblastbeast.service.AdminArticleService;
+import com.theblastbeast.service.PreviewService;
 import com.theblastbeast.service.social.SocialSummaryService;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -26,6 +29,7 @@ import org.springframework.web.multipart.MultipartFile;
 public class AdminArticleController implements AdminArticlesApiDelegate {
 
     private final AdminArticleService adminArticleService;
+    private final PreviewService previewService;
     private final SocialSummaryService socialSummaryService;
 
     @Override
@@ -87,6 +91,38 @@ public class AdminArticleController implements AdminArticlesApiDelegate {
     @Override
     public ResponseEntity<AdminArticleDetail> archiveAdminArticle(Long id) {
         return ResponseEntity.ok(adminArticleService.archive(id));
+    }
+
+    @Override
+    public ResponseEntity<AdminArticleDetail> submitArticleForReview(Long id) {
+        return ResponseEntity.ok(adminArticleService.submitReview(id));
+    }
+
+    @Override
+    public ResponseEntity<AdminArticleDetail> returnArticleToDraft(Long id) {
+        return ResponseEntity.ok(adminArticleService.returnToDraft(id));
+    }
+
+    @Override
+    public ResponseEntity<AdminArticleDetail> scheduleArticle(Long id,
+            ScheduleArticleRequest scheduleArticleRequest) {
+        return ResponseEntity.ok(adminArticleService.schedule(id, scheduleArticleRequest));
+    }
+
+    @Override
+    public ResponseEntity<AdminArticleDetail> cancelArticleSchedule(Long id) {
+        return ResponseEntity.ok(adminArticleService.cancelSchedule(id));
+    }
+
+    @Override
+    public ResponseEntity<PreviewLinkResponse> createArticlePreviewLink(Long id) {
+        return ResponseEntity.ok(previewService.create(id));
+    }
+
+    @Override
+    public ResponseEntity<Void> revokeArticlePreviewLink(Long id) {
+        previewService.revoke(id);
+        return ResponseEntity.noContent().build();
     }
 
     @Override

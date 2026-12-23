@@ -69,6 +69,18 @@ public class Article {
     @Column(name = "published_at")
     private OffsetDateTime publishedAt;
 
+    @Column(name = "submitted_at")
+    private OffsetDateTime submittedAt;
+
+    @Column(name = "scheduled_at")
+    private OffsetDateTime scheduledAt;
+
+    @Column(name = "preview_token_hash", unique = true, length = 64)
+    private String previewTokenHash;
+
+    @Column(name = "preview_created_at")
+    private OffsetDateTime previewCreatedAt;
+
     @Column(name = "reading_minutes", nullable = false)
     private int readingMinutes;
 

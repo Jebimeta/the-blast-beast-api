@@ -4,6 +4,8 @@ import com.theblastbeast.api.AuthApiDelegate;
 import com.theblastbeast.domain.vo.AuthResponse;
 import com.theblastbeast.domain.vo.AuthUser;
 import com.theblastbeast.domain.vo.ChangePasswordRequest;
+import com.theblastbeast.domain.vo.InvitationAcceptRequest;
+import com.theblastbeast.domain.vo.InvitationInfo;
 import com.theblastbeast.domain.vo.LoginRequest;
 import com.theblastbeast.exception.BusinessException;
 import com.theblastbeast.exception.ErrorCode;
@@ -12,6 +14,7 @@ import com.theblastbeast.security.LoginRateLimiter;
 import com.theblastbeast.security.UserPrincipal;
 import com.theblastbeast.service.AuthenticationService;
 import com.theblastbeast.service.AuthenticationService.AuthSession;
+import com.theblastbeast.service.InvitationService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
@@ -28,6 +31,7 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 public class AuthController implements AuthApiDelegate {
 
     private final AuthenticationService authenticationService;
+    private final InvitationService invitationService;
     private final AuthCookieService authCookieService;
     private final LoginRateLimiter loginRateLimiter;
 
@@ -80,6 +84,21 @@ public class AuthController implements AuthApiDelegate {
                 ResponseEntity.ok(authenticationService.currentUser(principal));
         log.debug("END - AuthController -> getCurrentUser() - user={}", principal.id());
         return response;
+    }
+
+    @Override
+    public ResponseEntity<InvitationInfo> getInvitationInfo(String token) {
+        log.debug("INIT - AuthController -> getInvitationInfo()");
+        return ResponseEntity.ok(invitationService.info(token));
+    }
+
+    @Override
+    public ResponseEntity<AuthResponse> acceptInvitation(InvitationAcceptRequest invitationAcceptRequest) {
+        log.debug("INIT - AuthController -> acceptInvitation()");
+        AuthSession session = invitationService.accept(invitationAcceptRequest);
+        authCookieService.writeRefreshToken(session.refreshToken());
+        log.debug("END - AuthController -> acceptInvitation() - user={}", session.user().getId());
+        return ResponseEntity.ok(toResponse(session));
     }
 
     @Override

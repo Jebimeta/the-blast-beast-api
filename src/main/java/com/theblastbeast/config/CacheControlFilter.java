@@ -32,7 +32,10 @@ public class CacheControlFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         String path = request.getRequestURI();
 
-        if (path.startsWith("/api/v1/")) {
+        if (path.startsWith("/api/v1/preview")) {
+            response.setHeader(HttpHeaders.CACHE_CONTROL, PRIVATE_CACHE);
+            response.setHeader("X-Robots-Tag", "noindex, nofollow");
+        } else if (path.startsWith("/api/v1/")) {
             boolean publicGet = "GET".equals(request.getMethod())
                     && !path.startsWith("/api/v1/admin/")
                     && !path.startsWith("/api/v1/auth/");

@@ -5,7 +5,6 @@ import com.theblastbeast.domain.entity.User;
 import com.theblastbeast.domain.entity.UserStatus;
 import com.theblastbeast.domain.vo.AdminRole;
 import com.theblastbeast.domain.vo.AdminUser;
-import com.theblastbeast.domain.vo.AdminUserCreateRequest;
 import com.theblastbeast.domain.vo.AdminUserPage;
 import com.theblastbeast.domain.vo.AdminUserPasswordRequest;
 import com.theblastbeast.domain.vo.AdminUserStatus;
@@ -34,8 +33,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 /**
- * Gestión de perfiles de redacción. El alta crea siempre redactores
- * ({@code EDITOR}); el rol de un perfil existente no se cambia por API.
+ * Gestión de perfiles de redacción. Las altas se realizan mediante invitación
+ * ({@link InvitationService}) y crean siempre redactores ({@code EDITOR}); el
+ * rol de un perfil existente no se cambia por API.
  */
 @Slf4j
 @Service
@@ -51,6 +51,7 @@ public class AdminUserService {
     private final ArticleRevisionRepository revisionRepository;
     private final PasswordEncoder passwordEncoder;
     private final CurrentUserProvider currentUserProvider;
+    private final AuditService auditService;
 
     @Transactional(readOnly = true)
     public AdminUserPage list(Integer page, Integer size, String q, AdminRole role,
@@ -76,27 +77,6 @@ public class AdminUserService {
         response.setLast(result.isLast());
         log.debug("END - AdminUserService -> list() - {} perfiles", result.getNumberOfElements());
         return response;
-    }
-
-    @Transactional
-    public AdminUser create(AdminUserCreateRequest request) {
-        log.debug("INIT - AdminUserService -> create()");
-        String email = normalizeEmail(request.getEmail());
-        if (userRepository.existsByEmailIgnoreCase(email)) {
-            throw new BusinessException(ErrorCode.USER_EMAIL_ALREADY_EXISTS);
-        }
-        requireAcceptablePassword(request.getPassword());
-
-        User user = new User();
-        user.setEmail(email);
-        user.setDisplayName(request.getDisplayName().trim());
-        user.setPasswordHash(passwordEncoder.encode(request.getPassword()));
-        user.setRole(Role.EDITOR);
-        user.setStatus(UserStatus.ACTIVE);
-        userRepository.saveAndFlush(user);
-
-        log.info("END - AdminUserService -> create() - id={}", user.getId());
-        return toAdminUser(user);
     }
 
     @Transactional
@@ -129,6 +109,9 @@ public class AdminUserService {
         if (disabling) {
             refreshTokenRepository.revokeAllByUserId(id);
         }
+        auditService.recordCurrent("user.update", "user", id,
+                "Perfil actualizado: " + user.getDisplayName() + " (" + email + ", "
+                        + targetStatus + ")");
         log.info("END - AdminUserService -> update() - id={}, status={}", id, targetStatus);
         return toAdminUser(user);
     }
@@ -142,6 +125,8 @@ public class AdminUserService {
         user.setPasswordHash(passwordEncoder.encode(request.getPassword()));
         userRepository.saveAndFlush(user);
         int revoked = refreshTokenRepository.revokeAllByUserId(id);
+        auditService.recordCurrent("user.password.reset", "user", id,
+                "Contraseña restablecida para " + user.getEmail());
         log.info("END - AdminUserService -> resetPassword() - id={}, sesionesRevocadas={}", id, revoked);
     }
 
@@ -160,9 +145,11 @@ public class AdminUserService {
             throw new BusinessException(ErrorCode.USER_IN_USE);
         }
 
+        String email = user.getEmail();
         refreshTokenRepository.deleteAllByUserId(id);
         userRepository.delete(user);
         userRepository.flush();
+        auditService.recordCurrent("user.delete", "user", id, "Perfil eliminado: " + email);
         log.info("END - AdminUserService -> delete() - id={}", id);
     }
 

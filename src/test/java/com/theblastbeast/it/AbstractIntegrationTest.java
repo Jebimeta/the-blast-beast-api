@@ -136,8 +136,9 @@ public abstract class AbstractIntegrationTest {
         }));
         jdbcTemplate.execute("""
                 truncate table concert_artists, concerts, venues, concert_sync_runs,
-                    refresh_tokens, article_revisions, article_tags, article_bands,
-                    releases, media_assets, articles, tags, bands, categories, users
+                    refresh_tokens, audit_log, user_invitations, article_revisions,
+                    article_tags, article_bands, releases, media_assets, articles,
+                    tags, bands, categories, users
                 restart identity cascade
                 """);
     }

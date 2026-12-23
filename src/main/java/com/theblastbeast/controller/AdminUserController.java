@@ -1,14 +1,18 @@
 package com.theblastbeast.controller;
 
 import com.theblastbeast.api.AdminUsersApiDelegate;
+import com.theblastbeast.domain.vo.AdminInvitation;
 import com.theblastbeast.domain.vo.AdminRole;
 import com.theblastbeast.domain.vo.AdminUser;
-import com.theblastbeast.domain.vo.AdminUserCreateRequest;
 import com.theblastbeast.domain.vo.AdminUserPage;
 import com.theblastbeast.domain.vo.AdminUserPasswordRequest;
 import com.theblastbeast.domain.vo.AdminUserStatus;
 import com.theblastbeast.domain.vo.AdminUserUpdateRequest;
+import com.theblastbeast.domain.vo.InvitationCreateRequest;
+import com.theblastbeast.domain.vo.InvitationCreatedResponse;
 import com.theblastbeast.service.AdminUserService;
+import com.theblastbeast.service.InvitationService;
+import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -21,6 +25,7 @@ import org.springframework.stereotype.Component;
 public class AdminUserController implements AdminUsersApiDelegate {
 
     private final AdminUserService adminUserService;
+    private final InvitationService invitationService;
 
     @Override
     public ResponseEntity<AdminUserPage> listAdminUsers(Integer page, Integer size, String q,
@@ -29,10 +34,22 @@ public class AdminUserController implements AdminUsersApiDelegate {
     }
 
     @Override
-    public ResponseEntity<AdminUser> createAdminUser(AdminUserCreateRequest request) {
-        log.debug("INIT - AdminUserController -> createAdminUser()");
+    public ResponseEntity<List<AdminInvitation>> listAdminInvitations() {
+        return ResponseEntity.ok(invitationService.list());
+    }
+
+    @Override
+    public ResponseEntity<InvitationCreatedResponse> createAdminInvitation(
+            InvitationCreateRequest invitationCreateRequest) {
+        log.debug("INIT - AdminUserController -> createAdminInvitation()");
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(adminUserService.create(request));
+                .body(invitationService.create(invitationCreateRequest));
+    }
+
+    @Override
+    public ResponseEntity<Void> revokeAdminInvitation(Long id) {
+        invitationService.revoke(id);
+        return ResponseEntity.noContent().build();
     }
 
     @Override

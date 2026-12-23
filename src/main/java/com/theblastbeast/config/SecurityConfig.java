@@ -52,6 +52,8 @@ public class SecurityConfig {
                                 "/api/v1/releases/**",
                                 "/api/v1/concerts",
                                 "/api/v1/concerts/**",
+                                "/api/v1/preview/**",
+                                "/api/v1/auth/invitations/**",
                                 "/media/**")
                         .permitAll()
                         .requestMatchers(
@@ -59,11 +61,15 @@ public class SecurityConfig {
                                 "/api/v1/auth/refresh",
                                 "/api/v1/auth/logout")
                         .permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/auth/invitations/accept")
+                        .permitAll()
                         .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info").permitAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         // Los redactores solo necesitan el catálogo de categorías y
                         // redactar sus propios borradores; el resto del panel es de administración.
                         .requestMatchers(HttpMethod.GET, "/api/v1/admin/categories")
+                        .hasAnyRole("ADMIN", "EDITOR")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/admin/dashboard")
                         .hasAnyRole("ADMIN", "EDITOR")
                         .requestMatchers("/api/v1/admin/articles/**")
                         .hasAnyRole("ADMIN", "EDITOR")

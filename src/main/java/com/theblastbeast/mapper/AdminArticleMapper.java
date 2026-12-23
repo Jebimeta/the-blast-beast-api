@@ -24,6 +24,7 @@ public interface AdminArticleMapper {
 
     @Mapping(target = "authorName", source = "author.displayName")
     @Mapping(target = "cover", ignore = true)
+    @Mapping(target = "previewActive", ignore = true)
     AdminArticleDetail toDetail(Article article);
 
     List<AdminArticleSummary> toSummaries(List<Article> articles);

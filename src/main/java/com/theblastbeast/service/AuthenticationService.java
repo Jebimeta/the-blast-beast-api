@@ -133,6 +133,15 @@ public class AuthenticationService {
                 user.getId(), revoked);
     }
 
+    /**
+     * Emite una sesión nueva para un usuario ya validado (p. ej. tras aceptar
+     * una invitación). Debe llamarse dentro de una transacción activa.
+     */
+    @Transactional
+    public AuthSession issueSession(User user) {
+        return issue(user);
+    }
+
     private AuthSession issue(User user) {
         String rawToken = newToken();
         RefreshToken refreshToken = new RefreshToken();

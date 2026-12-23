@@ -2,6 +2,7 @@ package com.theblastbeast.repository;
 
 import com.theblastbeast.domain.entity.Article;
 import com.theblastbeast.domain.entity.ArticleStatus;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Pageable;
@@ -15,7 +16,12 @@ public interface ArticleRepository extends JpaRepository<Article, Long>,
 
     Optional<Article> findBySlug(String slug);
 
+    Optional<Article> findByPreviewTokenHash(String previewTokenHash);
+
     List<Article> findByStatusOrderByPublishedAtDesc(ArticleStatus status, Pageable pageable);
+
+    List<Article> findByStatusAndScheduledAtLessThanEqualOrderByScheduledAtAsc(
+            ArticleStatus status, OffsetDateTime scheduledAt);
 
     long countByStatus(ArticleStatus status);
 

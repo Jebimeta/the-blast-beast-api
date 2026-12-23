@@ -111,6 +111,18 @@ blastbeast:
     # directorio docs/ en /app/docs (solo lectura); nunca se publica como
     # recurso estático. La ruta se resuelve desde el directorio de trabajo.
     csv-path: ${PRESS_CONTACTS_CSV_PATH:../docs/contactos-prensa-e-imagenes.csv}
+  invitations:
+    # Validez de los enlaces de invitación para nuevos redactores.
+    ttl: ${INVITATION_TTL:PT72H}
+  publishing:
+    # Publicación automática de artículos programados.
+    enabled: ${PUBLISHING_ENABLED:true}
+    check-interval: ${PUBLISHING_CHECK_INTERVAL:PT1M}
+  mail:
+    # Remitente de las invitaciones. El envío SMTP solo se intenta si existe
+    # `spring.mail.host` (p. ej. SPRING_MAIL_HOST); sin él se devuelve el
+    # enlace para compartirlo manualmente.
+    from: ${MAIL_FROM:no-reply@theblastbeast.com}
   ticketmaster:
     # La agenda permanece vacía hasta configurar la clave gratuita de
     # https://developer.ticketmaster.com/. Sin clave, la sincronización se omite.

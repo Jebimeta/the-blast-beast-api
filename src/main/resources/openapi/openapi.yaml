@@ -51,6 +51,12 @@ tags:
     description: Contactos de prensa e imagen (solo redacción)
   - name: admin-users
     description: Perfiles de redacción (solo administradores)
+  - name: admin-dashboard
+    description: Resumen del panel de redacción
+  - name: admin-audit
+    description: Registro de auditoría (solo administradores)
+  - name: preview
+    description: Previsualización pública de artículos mediante enlace temporal
 
 paths:
   /api/v1/ping:
@@ -632,6 +638,103 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
 
+  /api/v1/auth/invitations/{token}:
+    get:
+      tags:
+        - auth
+      operationId: getInvitationInfo
+      summary: Datos públicos de una invitación de redacción
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+      responses:
+        '200':
+          description: Invitación pendiente y válida
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvitationInfo'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '410':
+          $ref: '#/components/responses/Gone'
+
+  /api/v1/auth/invitations/accept:
+    post:
+      tags:
+        - auth
+      operationId: acceptInvitation
+      summary: Acepta una invitación, crea el perfil de redactor e inicia sesión
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvitationAcceptRequest'
+      responses:
+        '200':
+          description: Invitación aceptada; la cookie de refresco se envía en la respuesta
+          headers:
+            Set-Cookie:
+              description: Cookie HttpOnly con el token de refresco
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '410':
+          $ref: '#/components/responses/Gone'
+
+  /api/v1/preview/{token}:
+    get:
+      tags:
+        - preview
+      operationId: getPreviewArticle
+      summary: Previsualiza un artículo mediante su enlace temporal
+      description: >
+        Devuelve el artículo en cualquier estado editorial, sin caché pública
+        y con cabeceras para que los buscadores no lo indexen.
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+      responses:
+        '200':
+          description: Artículo para previsualización
+          headers:
+            Cache-Control:
+              description: Siempre no-store
+              schema:
+                type: string
+            X-Robots-Tag:
+              description: noindex, nofollow
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArticleDetail'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
   # -------------------------------------------------------------------
   # Artículos (redacción)
   # -------------------------------------------------------------------
@@ -975,6 +1078,163 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AdminArticleDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/admin/articles/{id}/submit-review:
+    post:
+      tags:
+        - admin-articles
+      operationId: submitArticleForReview
+      summary: Envía un borrador a revisión editorial
+      description: >
+        Disponible para el autor del borrador o para administración. Exige que
+        el artículo tenga titular, entradilla, cuerpo, categoría y portada.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ArticleId'
+      responses:
+        '200':
+          description: Artículo enviado a revisión
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminArticleDetail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/admin/articles/{id}/return-to-draft:
+    post:
+      tags:
+        - admin-articles
+      operationId: returnArticleToDraft
+      summary: Devuelve un artículo en revisión a borrador
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ArticleId'
+      responses:
+        '200':
+          description: Artículo devuelto a borrador
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminArticleDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/admin/articles/{id}/schedule:
+    post:
+      tags:
+        - admin-articles
+      operationId: scheduleArticle
+      summary: Programa la publicación futura de un artículo
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ArticleId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScheduleArticleRequest'
+      responses:
+        '200':
+          description: Artículo programado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminArticleDetail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      tags:
+        - admin-articles
+      operationId: cancelArticleSchedule
+      summary: Cancela la publicación programada de un artículo
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ArticleId'
+      responses:
+        '200':
+          description: Programación cancelada; el artículo queda en revisión
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminArticleDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/admin/articles/{id}/preview-link:
+    post:
+      tags:
+        - admin-articles
+      operationId: createArticlePreviewLink
+      summary: Crea o regenera el enlace de previsualización de un artículo
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ArticleId'
+      responses:
+        '200':
+          description: Enlace de previsualización activo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PreviewLinkResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags:
+        - admin-articles
+      operationId: revokeArticlePreviewLink
+      summary: Revoca el enlace de previsualización de un artículo
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ArticleId'
+      responses:
+        '204':
+          description: Enlace revocado
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1629,14 +1889,40 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+  /api/v1/admin/users/invitations:
+    get:
+      tags:
+        - admin-users
+      operationId: listAdminInvitations
+      summary: Lista las invitaciones pendientes de redacción
+      description: >
+        Solo disponible para administradores. Devuelve las invitaciones sin
+        aceptar, revocar ni caducar, ordenadas por fecha de creación.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Invitaciones pendientes
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AdminInvitation'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
     post:
       tags:
         - admin-users
-      operationId: createAdminUser
-      summary: Crea un perfil de redactor
+      operationId: createAdminInvitation
+      summary: Invita a un redactor por correo electrónico
       description: >
-        Crea una cuenta con rol EDITOR y estado ACTIVE. Los redactores solo
-        pueden escribir y editar sus propios borradores.
+        Crea una invitación para un nuevo redactor (rol EDITOR). El enlace se
+        envía por correo si hay SMTP configurado; en caso contrario se devuelve
+        en `invitationUrl` para compartirlo manualmente. Revoca las invitaciones
+        pendientes anteriores del mismo correo.
       security:
         - bearerAuth: []
       requestBody:
@@ -1644,20 +1930,42 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/AdminUserCreateRequest'
+              $ref: '#/components/schemas/InvitationCreateRequest'
       responses:
         '201':
-          description: Perfil de redactor creado
+          description: Invitación creada
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/AdminUser'
+                $ref: '#/components/schemas/InvitationCreatedResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/admin/users/invitations/{id}:
+    delete:
+      tags:
+        - admin-users
+      operationId: revokeAdminInvitation
+      summary: Revoca una invitación pendiente
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/InvitationId'
+      responses:
+        '204':
+          description: Invitación revocada
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
 
@@ -1745,6 +2053,61 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  # -------------------------------------------------------------------
+  # Resumen del panel de redacción
+  # -------------------------------------------------------------------
+  /api/v1/admin/dashboard:
+    get:
+      tags:
+        - admin-dashboard
+      operationId: getAdminDashboard
+      summary: Resumen editorial para el panel de redacción
+      description: >
+        Disponible para administradores y redactores. Los redactores solo ven
+        sus propios artículos y los lanzamientos próximos globales.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Contadores y listas del panel
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminDashboard'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  # -------------------------------------------------------------------
+  # Registro de auditoría (solo administradores)
+  # -------------------------------------------------------------------
+  /api/v1/admin/audit:
+    get:
+      tags:
+        - admin-audit
+      operationId: listAuditEntries
+      summary: Lista el registro de auditoría de la redacción
+      description: >
+        Solo disponible para administradores. Devuelve las acciones más
+        recientes primero.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: Página de entradas de auditoría
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
 components:
   securitySchemes:
     bearerAuth:
@@ -1778,6 +2141,13 @@ components:
         type: integer
         format: int64
     UserId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+    InvitationId:
       name: id
       in: path
       required: true
@@ -2812,12 +3182,11 @@ components:
         last:
           type: boolean
 
-    AdminUserCreateRequest:
+    InvitationCreateRequest:
       type: object
       required:
         - displayName
         - email
-        - password
       properties:
         displayName:
           type: string
@@ -2827,6 +3196,80 @@ components:
           type: string
           format: email
           maxLength: 254
+
+    InvitationDelivery:
+      type: string
+      enum:
+        - manual
+        - email
+
+    AdminInvitation:
+      type: object
+      required:
+        - id
+        - email
+        - displayName
+        - expiresAt
+        - createdAt
+        - createdByName
+      properties:
+        id:
+          type: integer
+          format: int64
+        email:
+          type: string
+          format: email
+        displayName:
+          type: string
+        expiresAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        createdByName:
+          type: string
+
+    InvitationCreatedResponse:
+      type: object
+      required:
+        - invitation
+        - delivery
+      properties:
+        invitation:
+          $ref: '#/components/schemas/AdminInvitation'
+        delivery:
+          $ref: '#/components/schemas/InvitationDelivery'
+        invitationUrl:
+          type: string
+          description: Presente solo cuando el envío es manual
+
+    InvitationInfo:
+      type: object
+      required:
+        - email
+        - displayName
+        - expiresAt
+      properties:
+        email:
+          type: string
+          format: email
+        displayName:
+          type: string
+        expiresAt:
+          type: string
+          format: date-time
+
+    InvitationAcceptRequest:
+      type: object
+      required:
+        - token
+        - password
+      properties:
+        token:
+          type: string
+          minLength: 1
+          maxLength: 200
         password:
           type: string
           format: password
@@ -2936,6 +3379,7 @@ components:
       type: string
       enum:
         - draft
+        - in_review
         - published
         - archived
 
@@ -2972,6 +3416,12 @@ components:
         publishedAt:
           type: string
           format: date-time
+        submittedAt:
+          type: string
+          format: date-time
+        scheduledAt:
+          type: string
+          format: date-time
         updatedAt:
           type: string
           format: date-time
@@ -3003,6 +3453,7 @@ components:
         - readingMinutes
         - createdAt
         - updatedAt
+        - previewActive
         - bands
         - tags
       properties:
@@ -3028,6 +3479,15 @@ components:
         publishedAt:
           type: string
           format: date-time
+        submittedAt:
+          type: string
+          format: date-time
+        scheduledAt:
+          type: string
+          format: date-time
+        previewActive:
+          type: boolean
+          description: Indica si el artículo tiene un enlace de previsualización activo
         createdAt:
           type: string
           format: date-time
@@ -3081,6 +3541,28 @@ components:
           type: boolean
         last:
           type: boolean
+
+    ScheduleArticleRequest:
+      type: object
+      required:
+        - scheduledAt
+      properties:
+        scheduledAt:
+          type: string
+          format: date-time
+          description: Fecha y hora futura de publicación
+
+    PreviewLinkResponse:
+      type: object
+      required:
+        - url
+        - createdAt
+      properties:
+        url:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
 
     ArticleWriteRequest:
       type: object
@@ -3486,3 +3968,117 @@ components:
           type: string
           format: date-time
           description: Fecha de última modificación del CSV en el servidor
+
+    # -----------------------------------------------------------------
+    # Auditoría y panel de redacción
+    # -----------------------------------------------------------------
+    AuditEntry:
+      type: object
+      required:
+        - id
+        - actorName
+        - action
+        - entityType
+        - summary
+        - createdAt
+      properties:
+        id:
+          type: integer
+          format: int64
+        actorId:
+          type: integer
+          format: int64
+        actorName:
+          type: string
+        action:
+          type: string
+          description: Acción realizada (p. ej. article.publish)
+        entityType:
+          type: string
+        entityId:
+          type: integer
+          format: int64
+        summary:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    AuditPage:
+      type: object
+      required:
+        - content
+        - page
+        - size
+        - totalElements
+        - totalPages
+        - first
+        - last
+      properties:
+        content:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditEntry'
+        page:
+          type: integer
+        size:
+          type: integer
+        totalElements:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+        first:
+          type: boolean
+        last:
+          type: boolean
+
+    AdminDashboard:
+      type: object
+      required:
+        - draftsCount
+        - inReviewCount
+        - scheduledCount
+        - missingCoverCount
+        - missingAltCount
+        - drafts
+        - inReview
+        - scheduled
+        - missingCover
+        - missingAlt
+        - upcomingReleases
+      properties:
+        draftsCount:
+          type: integer
+        inReviewCount:
+          type: integer
+        scheduledCount:
+          type: integer
+        missingCoverCount:
+          type: integer
+        missingAltCount:
+          type: integer
+        drafts:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminArticleSummary'
+        inReview:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminArticleSummary'
+        scheduled:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminArticleSummary'
+        missingCover:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminArticleSummary'
+        missingAlt:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminArticleSummary'
+        upcomingReleases:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReleaseSummary'

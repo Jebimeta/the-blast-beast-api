@@ -5,13 +5,21 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.theblastbeast.domain.entity.ArticleStatus;
 import com.theblastbeast.domain.entity.Role;
 import com.theblastbeast.domain.entity.User;
+import com.theblastbeast.domain.entity.UserStatus;
+import com.theblastbeast.domain.vo.AdminInvitation;
 import com.theblastbeast.domain.vo.AdminUser;
 import com.theblastbeast.domain.vo.AdminUserPage;
 import com.theblastbeast.domain.vo.AuthResponse;
+import com.theblastbeast.domain.vo.InvitationCreatedResponse;
+import com.theblastbeast.domain.vo.InvitationDelivery;
+import com.theblastbeast.domain.vo.InvitationInfo;
+import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -19,7 +27,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 
-@DisplayName("Redacción: perfiles y roles")
+@DisplayName("Redacción: perfiles, roles e invitaciones")
 class AdminUserIT extends AbstractIntegrationTest {
 
     private static final String EDITOR_EMAIL = "redactor@theblastbeast.com";
@@ -33,21 +41,63 @@ class AdminUserIT extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("el administrador crea un redactor, lo filtra y lo actualiza")
-    void creaFiltraYActualiza() {
+    @DisplayName("el administrador invita a un redactor, este acepta y luego se filtra y actualiza")
+    void invitaAceptaFiltraYActualiza() {
         String token = loginAsAdmin();
 
-        ResponseEntity<AdminUser> created = createEditor(token, "  Redactor Nuevo  ",
-                "REDACTOR@TheBlastBeast.com", "ClaveSegura2026!");
+        ResponseEntity<InvitationCreatedResponse> created = invite(token,
+                "  Redactor Nuevo  ", "REDACTOR@TheBlastBeast.com");
         assertThat(created.getStatusCode()).isEqualTo(HttpStatus.CREATED);
-        AdminUser editor = created.getBody();
-        assertThat(editor).isNotNull();
-        assertThat(editor.getId()).isNotNull();
-        assertThat(editor.getEmail()).isEqualTo("redactor@theblastbeast.com");
-        assertThat(editor.getDisplayName()).isEqualTo("Redactor Nuevo");
-        assertThat(editor.getRole().name()).isEqualTo("EDITOR");
-        assertThat(editor.getStatus().name()).isEqualTo("ACTIVE");
-        assertThat(editor.getCreatedAt()).isNotNull();
+        InvitationCreatedResponse body = created.getBody();
+        assertThat(body).isNotNull();
+        assertThat(body.getDelivery()).isEqualTo(InvitationDelivery.MANUAL);
+        assertThat(body.getInvitationUrl())
+                .startsWith("https://theblastbeast.test/admin/invitar/");
+        AdminInvitation invitation = body.getInvitation();
+        assertThat(invitation.getId()).isNotNull();
+        assertThat(invitation.getEmail()).isEqualTo(EDITOR_EMAIL);
+        assertThat(invitation.getDisplayName()).isEqualTo("Redactor Nuevo");
+        assertThat(invitation.getCreatedByName()).isEqualTo("Redacción Blast Beast");
+        assertThat(invitation.getExpiresAt()).isAfter(OffsetDateTime.now());
+
+        ResponseEntity<List<AdminInvitation>> pending = listInvitations(token);
+        assertThat(pending.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(pending.getBody()).extracting("email").containsExactly(EDITOR_EMAIL);
+
+        String rawToken = invitationToken(body.getInvitationUrl());
+        ResponseEntity<InvitationInfo> info = rest.getForEntity(
+                "/api/v1/auth/invitations/" + rawToken, InvitationInfo.class);
+        assertThat(info.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(info.getBody()).isNotNull();
+        assertThat(info.getBody().getEmail()).isEqualTo(EDITOR_EMAIL);
+        assertThat(info.getBody().getDisplayName()).isEqualTo("Redactor Nuevo");
+
+        ResponseEntity<ProblemDetail> shortPassword = acceptProblem(rawToken, "corta");
+        assertThat(shortPassword.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(shortPassword.getBody().getProperties()).containsEntry("code", "GEN-001");
+
+        ResponseEntity<AuthResponse> accepted = rest.postForEntity(
+                "/api/v1/auth/invitations/accept",
+                Map.of("token", rawToken, "password", EDITOR_PASSWORD),
+                AuthResponse.class);
+        assertThat(accepted.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(accepted.getBody()).isNotNull();
+        assertThat(accepted.getBody().getAccessToken()).isNotBlank();
+        assertThat(accepted.getBody().getUser().getRole().name()).isEqualTo("EDITOR");
+        assertThat(accepted.getBody().getUser().getEmail()).isEqualTo(EDITOR_EMAIL);
+        refreshCookie(accepted);
+
+        assertThat(listInvitations(token).getBody()).isEmpty();
+
+        ResponseEntity<ProblemDetail> reuse = acceptProblem(rawToken, "OtraClaveSegura2026!");
+        assertThat(reuse.getStatusCode()).isEqualTo(HttpStatus.GONE);
+        assertThat(reuse.getBody().getProperties()).containsEntry("code", "INV-003");
+
+        User editor = userRepository.findByEmailIgnoreCase(EDITOR_EMAIL).orElseThrow();
+        assertThat(editor.getRole()).isEqualTo(Role.EDITOR);
+        assertThat(editor.getStatus()).isEqualTo(UserStatus.ACTIVE);
+        assertThat(loginResponse(EDITOR_EMAIL, EDITOR_PASSWORD).getStatusCode())
+                .isEqualTo(HttpStatus.OK);
 
         ResponseEntity<AdminUserPage> filtered = list(token,
                 "?role=EDITOR&status=ACTIVE&q=nuevo");
@@ -75,42 +125,105 @@ class AdminUserIT extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("el alta valida contraseña, correo y duplicados")
-    void validacionesAlta() {
+    @DisplayName("la invitación valida datos, revoca enlaces anteriores y controla su caducidad")
+    void validacionesYEstadosDeInvitacion() {
         String token = loginAsAdmin();
-        createEditor(token, "Redactor", EDITOR_EMAIL, EDITOR_PASSWORD);
 
-        ResponseEntity<ProblemDetail> duplicate = rest.exchange(
-                "/api/v1/admin/users",
+        ResponseEntity<ProblemDetail> existing = rest.exchange(
+                "/api/v1/admin/users/invitations",
                 HttpMethod.POST,
                 new HttpEntity<>(Map.of(
-                        "displayName", "Otro Redactor",
-                        "email", "REDACTOR@theblastbeast.com",
-                        "password", "OtraClave2026!"), jsonHeaders(token)),
+                        "displayName", "Administrador Duplicado",
+                        "email", ADMIN_EMAIL), jsonHeaders(token)),
                 ProblemDetail.class);
-        assertThat(duplicate.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
-        assertThat(duplicate.getBody().getProperties()).containsEntry("code", "USER-002");
-
-        ResponseEntity<ProblemDetail> shortPassword = rest.exchange(
-                "/api/v1/admin/users",
-                HttpMethod.POST,
-                new HttpEntity<>(Map.of(
-                        "displayName", "Redactor Corto",
-                        "email", "corto@theblastbeast.com",
-                        "password", "corta"), jsonHeaders(token)),
-                ProblemDetail.class);
-        assertThat(shortPassword.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
-        assertThat(shortPassword.getBody().getProperties()).containsEntry("code", "GEN-001");
+        assertThat(existing.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(existing.getBody().getProperties()).containsEntry("code", "USER-002");
 
         ResponseEntity<ProblemDetail> badEmail = rest.exchange(
-                "/api/v1/admin/users",
+                "/api/v1/admin/users/invitations",
                 HttpMethod.POST,
                 new HttpEntity<>(Map.of(
                         "displayName", "Redactor Correo",
-                        "email", "no-es-un-correo",
-                        "password", "ClaveSegura2026!"), jsonHeaders(token)),
+                        "email", "no-es-un-correo"), jsonHeaders(token)),
                 ProblemDetail.class);
         assertThat(badEmail.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(badEmail.getBody().getProperties()).containsEntry("code", "GEN-001");
+
+        ResponseEntity<ProblemDetail> shortName = rest.exchange(
+                "/api/v1/admin/users/invitations",
+                HttpMethod.POST,
+                new HttpEntity<>(Map.of(
+                        "displayName", "X",
+                        "email", EDITOR_EMAIL), jsonHeaders(token)),
+                ProblemDetail.class);
+        assertThat(shortName.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+
+        // Reinvitar al mismo correo revoca el enlace anterior.
+        InvitationCreatedResponse first = invite(token, "Redactor Uno", EDITOR_EMAIL).getBody();
+        InvitationCreatedResponse second = invite(token, "Redactor Dos", EDITOR_EMAIL).getBody();
+        assertThat(second).isNotNull();
+        String firstToken = invitationToken(first.getInvitationUrl());
+        String secondToken = invitationToken(second.getInvitationUrl());
+
+        ResponseEntity<ProblemDetail> closed = rest.getForEntity(
+                "/api/v1/auth/invitations/" + firstToken, ProblemDetail.class);
+        assertThat(closed.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(closed.getBody().getProperties()).containsEntry("code", "INV-004");
+
+        assertThat(listInvitations(token).getBody())
+                .extracting("id")
+                .containsExactly(second.getInvitation().getId());
+
+        // Revocar y comprobar que el enlace deja de servir.
+        ResponseEntity<Void> revoked = rest.exchange(
+                "/api/v1/admin/users/invitations/" + second.getInvitation().getId(),
+                HttpMethod.DELETE,
+                new HttpEntity<>(jsonHeaders(token)),
+                Void.class);
+        assertThat(revoked.getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+        assertThat(listInvitations(token).getBody()).isEmpty();
+
+        ResponseEntity<ProblemDetail> revokedInfo = rest.getForEntity(
+                "/api/v1/auth/invitations/" + secondToken, ProblemDetail.class);
+        assertThat(revokedInfo.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(revokedInfo.getBody().getProperties()).containsEntry("code", "INV-004");
+        ResponseEntity<ProblemDetail> revokedAccept = acceptProblem(secondToken, EDITOR_PASSWORD);
+        assertThat(revokedAccept.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(revokedAccept.getBody().getProperties()).containsEntry("code", "INV-004");
+
+        ResponseEntity<ProblemDetail> missingRevoke = rest.exchange(
+                "/api/v1/admin/users/invitations/999999",
+                HttpMethod.DELETE,
+                new HttpEntity<>(jsonHeaders(token)),
+                ProblemDetail.class);
+        assertThat(missingRevoke.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(missingRevoke.getBody().getProperties()).containsEntry("code", "INV-001");
+
+        // Invitación caducada.
+        InvitationCreatedResponse expiring = invite(token, "Redactor Tarde", EDITOR_EMAIL).getBody();
+        assertThat(expiring).isNotNull();
+        jdbcTemplate.update(
+                "update user_invitations set expires_at = now() - interval '1 hour' where id = ?",
+                expiring.getInvitation().getId());
+        String expiredToken = invitationToken(expiring.getInvitationUrl());
+
+        assertThat(listInvitations(token).getBody()).isEmpty();
+        ResponseEntity<ProblemDetail> expiredInfo = rest.getForEntity(
+                "/api/v1/auth/invitations/" + expiredToken, ProblemDetail.class);
+        assertThat(expiredInfo.getStatusCode()).isEqualTo(HttpStatus.GONE);
+        assertThat(expiredInfo.getBody().getProperties()).containsEntry("code", "INV-002");
+        ResponseEntity<ProblemDetail> expiredAccept = acceptProblem(expiredToken, EDITOR_PASSWORD);
+        assertThat(expiredAccept.getStatusCode()).isEqualTo(HttpStatus.GONE);
+        assertThat(expiredAccept.getBody().getProperties()).containsEntry("code", "INV-002");
+
+        // Token desconocido.
+        ResponseEntity<ProblemDetail> unknown = rest.getForEntity(
+                "/api/v1/auth/invitations/no-existe", ProblemDetail.class);
+        assertThat(unknown.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(unknown.getBody().getProperties()).containsEntry("code", "INV-001");
+        ResponseEntity<ProblemDetail> unknownAccept = acceptProblem("no-existe", EDITOR_PASSWORD);
+        assertThat(unknownAccept.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(unknownAccept.getBody().getProperties()).containsEntry("code", "INV-001");
     }
 
     @Test
@@ -293,13 +406,16 @@ class AdminUserIT extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("un redactor recibe 403 en la gestión de perfiles y en el resto del panel")
+    @DisplayName("un redactor recibe 403 en la gestión de perfiles, auditoría y resto del panel")
     void redactorSinAccesoAdministrativo() {
         seedUser(EDITOR_EMAIL, EDITOR_PASSWORD, Role.EDITOR);
         String token = login(EDITOR_EMAIL, EDITOR_PASSWORD);
 
         assertForbidden(token, HttpMethod.GET, "/api/v1/admin/users");
-        assertForbidden(token, HttpMethod.POST, "/api/v1/admin/users");
+        assertForbidden(token, HttpMethod.GET, "/api/v1/admin/users/invitations");
+        assertForbidden(token, HttpMethod.POST, "/api/v1/admin/users/invitations");
+        assertForbidden(token, HttpMethod.DELETE, "/api/v1/admin/users/invitations/1");
+        assertForbidden(token, HttpMethod.GET, "/api/v1/admin/audit");
         assertForbidden(token, HttpMethod.GET, "/api/v1/admin/releases");
         assertForbidden(token, HttpMethod.GET, "/api/v1/admin/bands");
         assertForbidden(token, HttpMethod.GET, "/api/v1/admin/tags");
@@ -311,23 +427,47 @@ class AdminUserIT extends AbstractIntegrationTest {
         assertForbidden(token, HttpMethod.POST, "/api/v1/admin/concerts/sync");
         assertForbidden(token, HttpMethod.POST, "/api/v1/admin/categories");
 
-        // El catálogo de categorías sí lo necesita el editor de artículos.
+        // El catálogo de categorías y el resumen sí los necesita el panel del redactor.
         ResponseEntity<String> categories = rest.exchange(
                 "/api/v1/admin/categories", HttpMethod.GET,
                 new HttpEntity<>(jsonHeaders(token)), String.class);
         assertThat(categories.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        ResponseEntity<String> dashboard = rest.exchange(
+                "/api/v1/admin/dashboard", HttpMethod.GET,
+                new HttpEntity<>(jsonHeaders(token)), String.class);
+        assertThat(dashboard.getStatusCode()).isEqualTo(HttpStatus.OK);
     }
 
-    private ResponseEntity<AdminUser> createEditor(String token, String displayName, String email,
-            String password) {
+    private ResponseEntity<InvitationCreatedResponse> invite(String token, String displayName,
+            String email) {
         return rest.exchange(
-                "/api/v1/admin/users",
+                "/api/v1/admin/users/invitations",
                 HttpMethod.POST,
                 new HttpEntity<>(Map.of(
                         "displayName", displayName,
-                        "email", email,
-                        "password", password), jsonHeaders(token)),
-                AdminUser.class);
+                        "email", email), jsonHeaders(token)),
+                InvitationCreatedResponse.class);
+    }
+
+    private String invitationToken(String url) {
+        String marker = "/admin/invitar/";
+        return url.substring(url.indexOf(marker) + marker.length());
+    }
+
+    private ResponseEntity<ProblemDetail> acceptProblem(String token, String password) {
+        return rest.postForEntity(
+                "/api/v1/auth/invitations/accept",
+                Map.of("token", token, "password", password),
+                ProblemDetail.class);
+    }
+
+    private ResponseEntity<List<AdminInvitation>> listInvitations(String token) {
+        return rest.exchange(
+                "/api/v1/admin/users/invitations",
+                HttpMethod.GET,
+                new HttpEntity<>(jsonHeaders(token)),
+                new ParameterizedTypeReference<>() {});
     }
 
     private ResponseEntity<AdminUserPage> list(String token, String query) {

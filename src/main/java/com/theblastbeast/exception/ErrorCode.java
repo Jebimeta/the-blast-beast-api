@@ -16,6 +16,8 @@ public enum ErrorCode {
     ARTICLE_NOT_PUBLISHED(HttpStatus.GONE, "ART-003", "El artículo ya no está disponible"),
     ARTICLE_REVISION_NOT_FOUND(HttpStatus.NOT_FOUND, "ART-004", "Revisión no encontrada"),
     ARTICLE_NOT_READY(HttpStatus.BAD_REQUEST, "ART-005", "El artículo no está listo para publicarse"),
+    ARTICLE_INVALID_STATE(HttpStatus.CONFLICT, "ART-006", "El artículo no está en un estado válido para esta acción"),
+    ARTICLE_SCHEDULE_INVALID(HttpStatus.BAD_REQUEST, "ART-007", "La fecha de programación no es válida"),
 
     // Bandas
     BAND_NOT_FOUND(HttpStatus.NOT_FOUND, "BAND-001", "Banda no encontrada"),
@@ -58,6 +60,15 @@ public enum ErrorCode {
     // Contactos de prensa
     PRESS_CONTACTS_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "PRESS-001",
             "Los contactos de prensa no están disponibles"),
+
+    // Previsualización
+    PREVIEW_LINK_NOT_FOUND(HttpStatus.NOT_FOUND, "PREV-001", "Enlace de previsualización no encontrado"),
+
+    // Invitaciones de redacción
+    INVITATION_NOT_FOUND(HttpStatus.NOT_FOUND, "INV-001", "Invitación no encontrada"),
+    INVITATION_EXPIRED(HttpStatus.GONE, "INV-002", "La invitación ha caducado"),
+    INVITATION_ALREADY_ACCEPTED(HttpStatus.GONE, "INV-003", "La invitación ya fue aceptada"),
+    INVITATION_CLOSED(HttpStatus.CONFLICT, "INV-004", "La invitación ya no está disponible"),
 
     // Perfiles de redacción
     USER_NOT_FOUND(HttpStatus.NOT_FOUND, "USER-001", "Perfil no encontrado"),

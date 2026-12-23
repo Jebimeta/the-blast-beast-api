@@ -17,6 +17,7 @@ import com.theblastbeast.domain.vo.ArticleRevisionResponse;
 import com.theblastbeast.domain.vo.ArticleWriteRequest;
 import com.theblastbeast.domain.vo.MarkdownPreviewResponse;
 import com.theblastbeast.domain.vo.MediaUpdateRequest;
+import com.theblastbeast.domain.vo.ScheduleArticleRequest;
 import com.theblastbeast.exception.BusinessException;
 import com.theblastbeast.exception.ErrorCode;
 import com.theblastbeast.mapper.AdminArticleMapper;
@@ -70,6 +71,7 @@ public class AdminArticleService {
     private final SlugService slugService;
     private final MediaService mediaService;
     private final CurrentUserProvider currentUserProvider;
+    private final AuditService auditService;
 
     @Transactional(readOnly = true)
     public AdminArticlePage list(Integer page, Integer size, AdminArticleStatus status, String q) {
@@ -114,6 +116,8 @@ public class AdminArticleService {
         article.setStatus(ArticleStatus.DRAFT);
         articleRepository.save(article);
         saveRevision(article, author);
+        auditService.recordCurrent("article.create", "article", article.getId(),
+                "Artículo creado: " + article.getTitle());
 
         AdminArticleDetail response = toDetail(article);
         log.info("END - AdminArticleService -> create() - id={}, slug={}", article.getId(), article.getSlug());
@@ -132,6 +136,8 @@ public class AdminArticleService {
             article.setSlug(resolveSlug(request.getSlug(), request.getTitle(), id));
         }
         articleRepository.save(article);
+        auditService.recordCurrent("article.update", "article", article.getId(),
+                "Artículo actualizado: " + article.getTitle());
 
         AdminArticleDetail response = toDetail(article);
         log.info("END - AdminArticleService -> update() - id={}", id);
@@ -142,10 +148,12 @@ public class AdminArticleService {
     public void delete(Long id) {
         requireAdmin();
         Article article = find(id);
+        String title = article.getTitle();
         MediaAsset cover = article.getCoverMedia();
         articleRepository.delete(article);
         articleRepository.flush();
         deleteCoverIfUnused(cover);
+        auditService.recordCurrent("article.delete", "article", id, "Artículo eliminado: " + title);
         log.info("END - AdminArticleService -> delete() - id={}", id);
     }
 
@@ -158,6 +166,8 @@ public class AdminArticleService {
         article.setCoverMedia(cover);
         articleRepository.saveAndFlush(article);
         deleteCoverIfUnused(previous);
+        auditService.recordCurrent("article.cover.upload", "article", id,
+                "Portada actualizada: " + article.getTitle());
 
         AdminArticleDetail response = toDetail(article);
         log.info("END - AdminArticleService -> uploadCover() - id={}, cover={}", id, cover.getId());
@@ -172,6 +182,8 @@ public class AdminArticleService {
             throw new BusinessException(ErrorCode.MEDIA_NOT_FOUND);
         }
         mediaService.updateMetadata(cover, coverAlt(article, request.getAltText()), request.getCredit());
+        auditService.recordCurrent("article.cover.update", "article", id,
+                "Metadatos de portada actualizados: " + article.getTitle());
         return toDetail(article);
     }
 
@@ -183,6 +195,8 @@ public class AdminArticleService {
             article.setCoverMedia(null);
             articleRepository.saveAndFlush(article);
             deleteCoverIfUnused(cover);
+            auditService.recordCurrent("article.cover.delete", "article", id,
+                    "Portada eliminada: " + article.getTitle());
             log.info("END - AdminArticleService -> removeCover() - id={}", id);
         }
         return toDetail(article);
@@ -194,10 +208,13 @@ public class AdminArticleService {
         Article article = find(id);
         ensureReady(article);
         article.setStatus(ArticleStatus.PUBLISHED);
+        article.setScheduledAt(null);
         if (article.getPublishedAt() == null) {
             article.setPublishedAt(OffsetDateTime.now());
         }
         articleRepository.save(article);
+        auditService.recordCurrent("article.publish", "article", article.getId(),
+                "Artículo publicado: " + article.getTitle());
         log.info("END - AdminArticleService -> publish() - id={}", id);
         return toDetail(article);
     }
@@ -207,7 +224,10 @@ public class AdminArticleService {
         requireAdmin();
         Article article = find(id);
         article.setStatus(ArticleStatus.DRAFT);
+        article.setScheduledAt(null);
         articleRepository.save(article);
+        auditService.recordCurrent("article.unpublish", "article", article.getId(),
+                "Artículo despublicado: " + article.getTitle());
         log.info("END - AdminArticleService -> unpublish() - id={}", id);
         return toDetail(article);
     }
@@ -217,8 +237,99 @@ public class AdminArticleService {
         requireAdmin();
         Article article = find(id);
         article.setStatus(ArticleStatus.ARCHIVED);
+        article.setScheduledAt(null);
         articleRepository.save(article);
+        auditService.recordCurrent("article.archive", "article", article.getId(),
+                "Artículo archivado: " + article.getTitle());
         log.info("END - AdminArticleService -> archive() - id={}", id);
+        return toDetail(article);
+    }
+
+    @Transactional
+    public AdminArticleDetail submitReview(Long id) {
+        log.debug("INIT - AdminArticleService -> submitReview() - id={}", id);
+        Article article = find(id);
+        if (!isAdmin() && !belongsToCurrentUser(article)) {
+            throw new BusinessException(ErrorCode.ACCESS_DENIED,
+                    "Solo puedes enviar a revisión tus propios artículos");
+        }
+        if (article.getStatus() != ArticleStatus.DRAFT) {
+            throw new BusinessException(ErrorCode.ARTICLE_INVALID_STATE,
+                    "Solo se pueden enviar a revisión los borradores");
+        }
+        ensureReady(article);
+        article.setStatus(ArticleStatus.IN_REVIEW);
+        article.setSubmittedAt(OffsetDateTime.now());
+        article.setScheduledAt(null);
+        articleRepository.save(article);
+        auditService.recordCurrent("article.submit_review", "article", article.getId(),
+                "Artículo enviado a revisión: " + article.getTitle());
+        log.info("END - AdminArticleService -> submitReview() - id={}", id);
+        return toDetail(article);
+    }
+
+    @Transactional
+    public AdminArticleDetail returnToDraft(Long id) {
+        log.debug("INIT - AdminArticleService -> returnToDraft() - id={}", id);
+        requireAdmin();
+        Article article = find(id);
+        if (article.getStatus() != ArticleStatus.IN_REVIEW) {
+            throw new BusinessException(ErrorCode.ARTICLE_INVALID_STATE,
+                    "Solo se pueden devolver a borrador los artículos en revisión");
+        }
+        article.setStatus(ArticleStatus.DRAFT);
+        article.setScheduledAt(null);
+        articleRepository.save(article);
+        auditService.recordCurrent("article.return_to_draft", "article", article.getId(),
+                "Artículo devuelto a borrador: " + article.getTitle());
+        log.info("END - AdminArticleService -> returnToDraft() - id={}", id);
+        return toDetail(article);
+    }
+
+    @Transactional
+    public AdminArticleDetail schedule(Long id, ScheduleArticleRequest request) {
+        log.debug("INIT - AdminArticleService -> schedule() - id={}", id);
+        requireAdmin();
+        Article article = find(id);
+        OffsetDateTime now = OffsetDateTime.now();
+        OffsetDateTime scheduledAt = request.getScheduledAt();
+        if (scheduledAt == null || !scheduledAt.isAfter(now)) {
+            throw new BusinessException(ErrorCode.ARTICLE_SCHEDULE_INVALID,
+                    "La fecha de programación debe ser futura");
+        }
+        if (article.getStatus() != ArticleStatus.DRAFT
+                && article.getStatus() != ArticleStatus.IN_REVIEW) {
+            throw new BusinessException(ErrorCode.ARTICLE_INVALID_STATE,
+                    "Solo se pueden programar borradores o artículos en revisión");
+        }
+        ensureReady(article);
+        article.setStatus(ArticleStatus.IN_REVIEW);
+        article.setScheduledAt(scheduledAt);
+        if (article.getSubmittedAt() == null) {
+            article.setSubmittedAt(now);
+        }
+        articleRepository.save(article);
+        auditService.recordCurrent("article.schedule", "article", article.getId(),
+                "Artículo programado para " + scheduledAt + ": " + article.getTitle());
+        log.info("END - AdminArticleService -> schedule() - id={}, scheduledAt={}", id, scheduledAt);
+        return toDetail(article);
+    }
+
+    @Transactional
+    public AdminArticleDetail cancelSchedule(Long id) {
+        log.debug("INIT - AdminArticleService -> cancelSchedule() - id={}", id);
+        requireAdmin();
+        Article article = find(id);
+        if (article.getScheduledAt() == null) {
+            throw new BusinessException(ErrorCode.ARTICLE_INVALID_STATE,
+                    "El artículo no tiene una publicación programada");
+        }
+        article.setScheduledAt(null);
+        article.setStatus(ArticleStatus.IN_REVIEW);
+        articleRepository.save(article);
+        auditService.recordCurrent("article.cancel_schedule", "article", article.getId(),
+                "Programación cancelada: " + article.getTitle());
+        log.info("END - AdminArticleService -> cancelSchedule() - id={}", id);
         return toDetail(article);
     }
 
@@ -243,6 +354,8 @@ public class AdminArticleService {
         article.setBodyHtml(markdownService.render(revision.getBodyMd()));
         article.setReadingMinutes(markdownService.readingMinutes(revision.getBodyMd()));
         articleRepository.save(article);
+        auditService.recordCurrent("article.revision.restore", "article", article.getId(),
+                "Revisión restaurada: " + article.getTitle());
 
         log.info("END - AdminArticleService -> restore() - id={}, revision={}", id, revisionId);
         return toDetail(article);
@@ -461,6 +574,7 @@ public class AdminArticleService {
     private AdminArticleDetail toDetail(Article article) {
         AdminArticleDetail detail = mapper.toDetail(article);
         detail.setCover(mediaService.toSummary(article.getCoverMedia()));
+        detail.setPreviewActive(article.getPreviewTokenHash() != null);
         return detail;
     }
 

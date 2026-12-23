@@ -57,6 +57,14 @@ blastbeast:
     api-key:
     model: test-model
     timeout: 1s
+  invitations:
+    ttl: PT72H
+  publishing:
+    # El scheduler se desactiva; los tests invocan el servicio directamente.
+    enabled: false
+    check-interval: PT1M
+  mail:
+    from: no-reply@theblastbeast.test
 
 logging:
   level:
