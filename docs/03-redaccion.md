@@ -1,6 +1,6 @@
 # M2 — Redacción
 
-> Estado: actualizado el 2026-12-21. Este documento describe lo que hay construido, no lo
+> Estado: actualizado el 2026-12-23. Este documento describe lo que hay construido, no lo
 > que se planea.
 
 ## Alcance
@@ -8,12 +8,29 @@
 La redacción puede entrar en un panel privado y publicar sin tocar SQL: crear y editar
 noticias en Markdown, subir la portada propia de cada una, clasificarlas con su categoría
 (etiqueta interna y visual, no sección pública), bandas y etiquetas, consultar el historial
-de versiones y mover cada pieza entre borrador, publicado y archivado.
+de versiones y mover cada pieza entre borrador, revisión, publicado y archivado.
 
-El panel tiene dos roles: `ADMIN` (administrador) ve y gestiona todo el panel, incluida la
-creación de perfiles de redactor; `EDITOR` (redactor) queda limitado a redactar sus propios
-borradores y consultar en solo lectura sus artículos publicados o archivados. Los perfiles
-de redactor se crean y gestionan desde `/admin/redactores`.
+La sección 6 del mensaje de recomendaciones añade:
+
+- **Invitaciones por email** para dar de alta redactores sin que el administrador escriba su
+  contraseña. Sin SMTP configurado (o si falla el envío) la API devuelve el enlace para
+  compartirlo manualmente.
+- **Flujo editorial** borrador → revisión → publicado, con **publicación programada** y
+  **enlace de previsualización** privado.
+- **Registro de auditoría** de las acciones de la redacción y del sistema.
+- Un **resumen editorial** (dashboard) con borradores pendientes, artículos en revisión,
+  programados, sin portada, sin texto alternativo y lanzamientos próximos.
+
+El panel tiene dos roles: `ADMIN` (administrador) ve y gestiona todo el panel, invita y
+gestiona perfiles de redactor, programa o devuelve artículos a borrador y consulta la
+auditoría; `EDITOR` (redactor) redacta sus propios borradores, los envía a revisión, gestiona
+el enlace de previsualización de sus artículos y consulta en solo lectura el resto de sus
+piezas (en revisión, publicadas o archivadas), además de su resumen editorial limitado a sus
+artículos.
+
+**Mejora futura (no implementada):** autenticación en dos pasos (2FA) para los perfiles de
+redacción y administración. Queda documentada como siguiente paso de seguridad, no forma
+parte de esta entrega.
 
 Fuera de M2: RSS, sitemap, prerender y despliegue en producción.
 
@@ -21,6 +38,8 @@ Fuera de M2: RSS, sitemap, prerender y despliegue en producción.
 
 ```
 users ──< refresh_tokens
+  │  ├──< user_invitations (created_by)
+  │  └──< audit_log (actor_id nullable)
   │
   └──< articles >── media_assets (cover_media_id)
              │
@@ -30,7 +49,7 @@ media_assets ──< media_assets (parent_id: original -> thumb / hero)
 ```
 
 - `users`: `password_hash`, `role` (`ADMIN | EDITOR`), `status` (`ACTIVE | DISABLED`) y
-  timestamps. La gestión de perfiles de redactor no requiere cambios de esquema.
+  timestamps. Las altas se hacen por invitación (`user_invitations`).
 - `refresh_tokens`: solo se guarda el hash SHA-256; `family_id` permite revocar toda la
   cadena cuando se detecta reutilización.
 - `media_assets`: almacena únicamente portadas de artículos. El original y sus variantes
@@ -40,6 +59,15 @@ media_assets ──< media_assets (parent_id: original -> thumb / hero)
 - `articles.cover_media_id`: portada obligatoria para publicar. Al reemplazarla o quitarla
   se borran el original y sus variantes; al eliminar el artículo se limpia también su
   portada si ya no está referenciada.
+- `articles`: nuevo estado `IN_REVIEW` y columnas `submitted_at` (último envío a revisión),
+  `scheduled_at` (publicación programada), `preview_token_hash` (SHA-256 único del token de
+  previsualización) y `preview_created_at` (`V6__editorial_workflow.sql`).
+- `user_invitations`: `email`, `display_name`, `token_hash` (SHA-256; el token en claro
+  nunca se guarda), `expires_at` (72 h por defecto), `accepted_at`, `revoked_at`,
+  `created_by` (FK `users`) y timestamps. Un enlace solo puede aceptarse una vez.
+- `audit_log`: `actor_id` (FK nullable `users`, `on delete set null`), `actor_name`
+  (instantánea del nombre en el momento de la acción), `action`, `entity_type`, `entity_id`,
+  `summary` y `created_at`. La auditoría sobrevive al borrado del usuario.
 
 ## Autenticación
 
@@ -50,6 +78,8 @@ media_assets ──< media_assets (parent_id: original -> thumb / hero)
 | POST | `/api/v1/auth/logout` | Revoca el refresco y borra la cookie |
 | GET | `/api/v1/auth/me` | Usuario autenticado |
 | POST | `/api/v1/auth/password` | Cambia la contraseña y revoca las sesiones abiertas |
+| GET | `/api/v1/auth/invitations/{token}` | Invitación vigente: correo, nombre y caducidad |
+| POST | `/api/v1/auth/invitations/accept` | `{token, password}`: crea el perfil `EDITOR` `ACTIVE`, devuelve `AuthResponse`, fija la cookie de refresco y audita `invitation.accept` con el nuevo usuario como actor |
 
 Diseño:
 
@@ -70,6 +100,12 @@ Diseño:
   usuario por su id, exige `User::isActive` y construye el `UserPrincipal` con el rol actual
   de la base de datos. Si el perfil se desactiva o elimina, su access token deja de valer al
   instante (`401 AUTH-004`); un cambio de rol surte efecto en la siguiente petición.
+- **Invitaciones**: token aleatorio de 32 bytes (solo se guarda su SHA-256), validez de
+  72 h (`INVITATION_TTL`), un solo uso y bloqueo pesimista al aceptar para impedir dobles
+  altas simultáneas. La contraseña elegida al aceptar cumple la misma política que el resto
+  (12–200 caracteres). El enlace apunta a `{SITE_BASE_URL}/admin/invitar/{token}`. Errores:
+  `404 INV-001` (no existe), `410 INV-002` (caducada), `410 INV-003` (ya aceptada) y
+  `409 INV-004` (revocada o cerrada porque ya existe una cuenta con ese correo).
 
 ### Bootstrap del primer usuario
 
@@ -97,27 +133,42 @@ Son credenciales de desarrollo: cámbialas o usa bootstrap en producción.
 
 | Rol | Qué puede hacer |
 |---|---|
-| `ADMIN` | Ve y gestiona todo el panel: artículos de cualquier autor (crear, editar, publicar, despublicar, archivar, eliminar, portada, revisiones y difusión social), perfiles de redacción, taxonomías, radar, agenda y contactos |
-| `EDITOR` | Crea y edita sus propios borradores (contenido, clasificación, portada, revisiones y previsualización de Markdown) y consulta en solo lectura sus artículos publicados o archivados. No ve artículos de otros, no publica, despublica, archiva, elimina ni genera difusión social, y no accede a perfiles, taxonomías (salvo el catálogo de categorías), radar, agenda ni contactos |
+| `ADMIN` | Ve y gestiona todo el panel: artículos de cualquier autor (crear, editar, enviar a revisión, devolver a borrador, programar o cancelar programación, publicar, despublicar, archivar, eliminar, portada, revisiones, previsualización y difusión social), invitar y gestionar perfiles de redacción, taxonomías, radar, agenda, contactos, resumen editorial y auditoría |
+| `EDITOR` | Crea y edita sus propios borradores (contenido, clasificación, portada, revisiones y vista previa Markdown), los envía a revisión y gestiona el enlace de previsualización de sus artículos; consulta en solo lectura sus artículos en revisión, publicados o archivados y su resumen editorial limitado a sus piezas (los lanzamientos próximos son globales). No ve artículos de otros, no programa, publica, despublica, archiva, elimina ni genera difusión social, y no accede a perfiles, invitaciones, taxonomías (salvo el catálogo de categorías), radar, agenda, contactos ni auditoría |
 
-### Gestión de perfiles
+### Gestión de perfiles e invitaciones
 
 Todos los endpoints exigen `Authorization: Bearer` y rol `ADMIN`; un `EDITOR` recibe `403`.
 La protección por rol está en `SecurityConfig` (`/api/v1/admin/users/**` exige `ADMIN`),
-mientras que `AdminUserService` asume que quien llama es administrador.
+mientras que `AdminUserService` e `InvitationService` asumen que quien llama es
+administrador.
 
 | Método | Ruta | Descripción |
 |---|---|---|
 | GET | `/api/v1/admin/users` | Listado paginado (`page`, `size` máx. 50, por defecto 20; `q` sobre nombre o correo; `role`; `status`), ordenado por nombre |
-| POST | `/api/v1/admin/users` | Crea un perfil `EDITOR` `ACTIVE`; el correo se normaliza a minúsculas |
 | PUT | `/api/v1/admin/users/{id}` | Actualiza nombre, correo y estado (`ACTIVE`/`DISABLED`); el rol no se cambia por API |
 | POST | `/api/v1/admin/users/{id}/password` | Restablece la contraseña (12–200 caracteres) y revoca los refresh tokens del perfil |
 | DELETE | `/api/v1/admin/users/{id}` | Elimina un perfil sin contenido asociado |
+| GET | `/api/v1/admin/users/invitations` | Invitaciones pendientes no caducadas, ordenadas de más reciente a más antigua |
+| POST | `/api/v1/admin/users/invitations` | Crea una invitación `{displayName, email}`; revoca las pendientes anteriores del mismo correo; devuelve `InvitationCreatedResponse {invitation, delivery, invitationUrl?}` (`delivery`: `manual` o `email`) |
+| DELETE | `/api/v1/admin/users/invitations/{id}` | Revoca una invitación pendiente (`204`; idempotente si ya estaba revocada) |
+
+El alta directa `POST /api/v1/admin/users` se eliminó: los perfiles nuevos entran siempre
+aceptando una invitación y eligen su propia contraseña.
 
 Reglas y errores:
 
-- El alta valida nombre (2–120), correo único sin distinguir mayúsculas y contraseña
-  (12–200, `VALIDATION_ERROR`).
+- La invitación valida nombre (2–120) y correo único sin distinguir mayúsculas; si ya existe
+  un perfil con ese correo responde `409 USER-002`. El correo se normaliza a minúsculas.
+- Al crear una invitación se revocan las pendientes previas del mismo correo. El listado
+  administrativo solo muestra pendientes no caducadas.
+- El **envío por email es opcional**: `spring-boot-starter-mail` envía por SMTP solo si
+  existe `spring.mail.host` (por ejemplo `SPRING_MAIL_HOST`), con remitente `MAIL_FROM`. Si
+  no hay SMTP o falla el envío, la respuesta es `delivery: manual` con `invitationUrl` y el
+  enlace se registra en el log; la UI permite copiarlo. La creación nunca falla por un
+  problema de correo.
+- Aceptar una invitación crea un `EDITOR` `ACTIVE` (nunca `ADMIN`), audita
+  `invitation.accept` con el nuevo usuario como actor y devuelve sesión como el login.
 - Desactivar un perfil revoca todos sus refresh tokens; además su access token deja de
   valer en la siguiente petición porque `JwtAuthenticationFilter` exige `ACTIVE`.
 - Un administrador no puede desactivar ni eliminar su propio perfil (`USER-003`).
@@ -125,7 +176,8 @@ Reglas y errores:
 - Un perfil con artículos como autor o revisiones como editor no se puede eliminar
   (`USER-005`): el administrador debe borrar antes esos artículos.
 - No se puede desactivar al último administrador activo (`USER-006`).
-- Perfil inexistente: `USER-001`; correo duplicado: `USER-002`.
+- Perfil inexistente: `USER-001`; correo duplicado: `USER-002`; invitación inexistente:
+  `INV-001`; caducada: `INV-002`; ya aceptada: `INV-003`; revocada o cerrada: `INV-004`.
 
 ## Endpoints de redacción
 
@@ -140,13 +192,20 @@ Todos exigen `Authorization: Bearer` y responden `401` si falta el token o no es
 | GET | `/api/v1/admin/articles/{id}` | ADMIN / EDITOR | Detalle con Markdown; el `EDITOR` solo ve sus artículos |
 | PUT | `/api/v1/admin/articles/{id}` | ADMIN / EDITOR | Actualizar y guardar revisión; el `EDITOR` solo sus borradores |
 | DELETE | `/api/v1/admin/articles/{id}` | ADMIN | Eliminar |
-| POST | `/api/v1/admin/articles/{id}/publish` | ADMIN | Publicar |
-| POST | `/api/v1/admin/articles/{id}/unpublish` | ADMIN | Volver a borrador |
-| POST | `/api/v1/admin/articles/{id}/archive` | ADMIN | Archivar |
+| POST | `/api/v1/admin/articles/{id}/submit-review` | ADMIN / EDITOR | Enviar a revisión un borrador (autor o administrador); exige contenido y portada listos |
+| POST | `/api/v1/admin/articles/{id}/return-to-draft` | ADMIN | Devolver a borrador un artículo en revisión y limpiar la programación |
+| POST | `/api/v1/admin/articles/{id}/schedule` | ADMIN | Programar publicación futura (`scheduledAt`); pasa a `IN_REVIEW` y exige contenido y portada |
+| DELETE | `/api/v1/admin/articles/{id}/schedule` | ADMIN | Cancelar la programación; el artículo sigue en `IN_REVIEW` |
+| POST/DELETE | `/api/v1/admin/articles/{id}/preview-link` | ADMIN / EDITOR | Crear o regenerar (`200 PreviewLinkResponse {url, createdAt}`) o revocar (`204`) el enlace de previsualización (administrador o autor) |
+| POST | `/api/v1/admin/articles/{id}/publish` | ADMIN | Publicar (desde `DRAFT` o `IN_REVIEW`) y limpiar programación |
+| POST | `/api/v1/admin/articles/{id}/unpublish` | ADMIN | Volver a borrador y limpiar programación |
+| POST | `/api/v1/admin/articles/{id}/archive` | ADMIN | Archivar y limpiar programación |
 | POST | `/api/v1/admin/articles/{id}/social-summary` | ADMIN | Generar textos editables para redes |
 | GET | `/api/v1/admin/articles/{id}/revisions` | ADMIN / EDITOR | Historial de versiones (el `EDITOR`, solo de sus artículos) |
 | POST | `/api/v1/admin/articles/{id}/revisions/{revisionId}/restore` | ADMIN / EDITOR | Restaurar versión (el `EDITOR`, solo en sus borradores) |
 | PUT/PATCH/DELETE | `/api/v1/admin/articles/{id}/cover` | ADMIN / EDITOR | Subir o reemplazar la portada (multipart, máx. 10 MB), editar alt y crédito o quitarla; el `EDITOR`, solo en sus borradores |
+| GET | `/api/v1/admin/dashboard` | ADMIN / EDITOR | Resumen editorial: contadores y hasta 5 artículos por lista; el `EDITOR` solo ve sus artículos y los lanzamientos próximos globales |
+| GET | `/api/v1/admin/audit` | ADMIN | Registro de auditoría paginado (`page`, `size`), los más recientes primero |
 | GET | `/api/v1/admin/categories` | ADMIN / EDITOR | Listar categorías (con `articleCount`); el editor lo usa para el desplegable |
 | POST | `/api/v1/admin/categories` | ADMIN | Crear categoría |
 | PUT/DELETE | `/api/v1/admin/categories/{id}` | ADMIN | Editar y borrar |
@@ -157,16 +216,61 @@ Todos exigen `Authorization: Bearer` y responden `401` si falta el token o no es
 | GET | `/api/v1/admin/press-contacts` | ADMIN | CSV de contactos de prensa e imagen |
 | CRUD | `/api/v1/admin/releases…` | ADMIN | Radar de lanzamientos (ver README de la API) |
 | CRUD / sync | `/api/v1/admin/concerts…` | ADMIN | Agenda editorial y sincronización con Ticketmaster |
-| CRUD | `/api/v1/admin/users…` | ADMIN | Perfiles de redacción (ver arriba) |
+| CRUD + invitaciones | `/api/v1/admin/users…` | ADMIN | Perfiles e invitaciones de redacción (ver arriba); `POST /admin/users` ya no existe |
+
+Endpoint público de previsualización (sin autenticación):
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| GET | `/api/v1/preview/{token}` | Devuelve `ArticleDetail` del artículo enlazado aunque sea borrador, esté en revisión o archivado, con `Cache-Control: no-store` y `X-Robots-Tag: noindex, nofollow`; token inválido o revocado: `404 PREV-001` |
 
 Reglas:
 
 - El `slug` es opcional; si no se envía se genera desde el título y se deduplica.
 - En `/api/v1/admin/articles/**`, un `EDITOR` solo puede listar y consultar sus propios
   artículos y editar los que sigan en borrador (incluida la portada, las revisiones y la
-  restauración). Cualquier intento sobre un artículo ajeno o sobre uno publicado o
-  archivado responde `403 AUTH-003`; publicar, despublicar, archivar, eliminar y generar
-  difusión social también responden `403`. El `ADMIN` no tiene esas restricciones.
+  restauración). Cualquier intento sobre un artículo ajeno o sobre uno en revisión,
+  publicado o archivado responde `403 AUTH-003`; publicar, despublicar, archivar, programar,
+  eliminar y generar difusión social también responden `403`. El `ADMIN` no tiene esas
+  restricciones.
+- **Flujo editorial**: `POST .../submit-review` solo se permite desde `DRAFT` (autor o
+  administrador), exige contenido y portada listos (`400 ART-005` si faltan) y pasa el
+  artículo a `IN_REVIEW`; desde otro estado responde `409 ART-006`. Un `EDITOR` con un
+  artículo en `IN_REVIEW` queda en solo lectura (`403 AUTH-003` al intentar editarlo).
+- `POST .../return-to-draft` es solo para `ADMIN` y solo desde `IN_REVIEW`; limpia
+  `scheduledAt`. `publish`, `unpublish` y `archive` también limpian la programación. El
+  administrador puede publicar directamente desde `DRAFT` o `IN_REVIEW`.
+- **Programación**: `POST .../schedule` exige `ADMIN`, un artículo en `DRAFT` o `IN_REVIEW`
+  (`409 ART-006` si no), contenido y portada listos (`400 ART-005`) y una fecha futura
+  (`400 ART-007`); pasa el artículo a `IN_REVIEW` y fija `submittedAt` si faltaba.
+  `DELETE .../schedule` cancela la programación y deja el artículo en `IN_REVIEW`
+  (`409 ART-006` si no había `scheduledAt`). `ScheduledPublishingService.publishDue()` se
+  ejecuta periódicamente (`PUBLISHING_CHECK_INTERVAL`, activable con `PUBLISHING_ENABLED`),
+  publica los artículos vencidos fijando `publishedAt = scheduledAt`, limpia `scheduledAt` y
+  registra `article.publish_scheduled` con el actor «Sistema».
+- **Previsualización**: el token aleatorio de 32 bytes solo se guarda como hash SHA-256 en
+  `articles.preview_token_hash` (único) junto a `preview_created_at`; se crea o regenera con
+  `POST .../preview-link` y se revoca con `DELETE .../preview-link` (`404 PREV-001` si no
+  había enlace). `AdminArticleDetail.previewActive` indica si hay enlace activo. La URL es
+  `{SITE_BASE_URL}/previsualizacion/{token}`; `GET /api/v1/preview/{token}` devuelve
+  `ArticleDetail` sin importar el estado con `Cache-Control: no-store` y
+  `X-Robots-Tag: noindex, nofollow`. La página web `/previsualizacion/:token` muestra un
+  aviso y `meta robots` `noindex,follow`.
+- **Auditoría**: se registran en `audit_log` las acciones de artículos (`create`, `update`,
+  `delete`, `submit_review`, `return_to_draft`, `publish`, `publish_scheduled`, `unpublish`,
+  `archive`, `schedule`, `cancel_schedule`, `preview_link.create`, `preview_link.revoke`,
+  `cover.upload`, `cover.update`, `cover.delete`, `revision.restore`), usuarios (`user.update`,
+  `user.password.reset`, `user.delete`) e invitaciones (`invitation.create`,
+  `invitation.revoke`, `invitation.accept`), con el nombre del actor como instantánea. Las
+  tareas automáticas usan el actor «Sistema». `GET /api/v1/admin/audit` (solo `ADMIN`)
+  devuelve el registro paginado, los más recientes primero.
+- **Resumen editorial**: `GET /api/v1/admin/dashboard` devuelve contadores y hasta 5
+  artículos por lista (ordenados por `updatedAt` descendente): `drafts` (`DRAFT`),
+  `inReview` (`IN_REVIEW` sin `scheduledAt`), `scheduled` (`IN_REVIEW` con `scheduledAt`,
+  por fecha ascendente), `missingCover` (no archivados sin portada), `missingAlt` (no
+  archivados con portada y `altText` vacío o solo espacios) y `upcomingReleases` (próximos
+  lanzamientos no ocultos desde hoy en Europe/Madrid). Un `EDITOR` solo ve sus propios
+  artículos en contadores y listas; los lanzamientos próximos son globales.
 - Publicar exige título, entradilla, cuerpo, categoría, slug único y portada (`ART-005`).
 - Archivar un artículo hace que su URL pública responda `410`.
 - Cada `PUT` guarda la versión anterior en `article_revisions` con editor y fecha.
@@ -226,36 +330,59 @@ editor y eliminada con él.
 
 ## Panel de redacción (Angular)
 
-Rutas bajo `/admin`, renderizadas en cliente (`RenderMode.Client`):
+Rutas bajo `/admin`, renderizadas en cliente (`RenderMode.Client`), y dos rutas públicas
+nuevas para aceptar invitaciones y ver previsualizaciones:
 
 | Ruta | Contenido |
 |---|---|
-| `/admin/login` | Acceso con email y contraseña |
-| `/admin/articulos` | Listado con filtros por estado y texto; el administrador ve todos y tiene acciones de estado y borrado; el redactor ve «Mis artículos» sin acciones editoriales («Editar» en borradores y «Ver» en publicados/archivados) |
-| `/admin/articulos/nuevo` | Editor de artículo nuevo (el redactor crea borradores) |
-| `/admin/articulos/:id` | Editor con vista previa, autoguardado, clasificación e historial; el redactor solo edita sus borradores y el resto lo ve en solo lectura |
+| `/admin/login` | Acceso con email y contraseña; tras entrar redirige a `/admin` (o al `returnUrl` indicado) |
+| `/admin` | Resumen editorial: contadores de borradores, en revisión, programados, sin portada y sin texto alternativo, listas de hasta 5 artículos por sección y lanzamientos próximos; el redactor ve solo sus artículos. Es la página de inicio tras el login |
+| `/admin/articulos` | Listado con filtros por estado (incluido «En revisión») y texto; el administrador ve todos y tiene acciones de estado y borrado; el redactor ve «Mis artículos» sin acciones editoriales («Editar» en borradores y «Ver» en el resto) |
+| `/admin/articulos/nuevo` | Editor de artículo nuevo (el redactor crea borradores y puede guardarlos y enviarlos a revisión) |
+| `/admin/articulos/:id` | Editor con vista previa, autoguardado, clasificación, historial, flujo editorial, programación, enlace de previsualización y difusión social; el redactor solo edita sus borradores y el resto lo ve en solo lectura |
 | `/admin/radar` | CRUD editorial del radar de lanzamientos (se publica en `/lanzamientos`); solo `ADMIN` |
 | `/admin/agenda` | Sincronización con Ticketmaster, historial y curación de conciertos; solo `ADMIN` |
 | `/admin/contactos` | Contactos de prensa con búsqueda, filtro por categoría y descarga CSV/Excel; solo `ADMIN` |
-| `/admin/redactores` | Gestión de perfiles de redactor: listado con búsqueda, filtros de rol (por defecto `EDITOR`) y estado, alta, edición, restablecimiento de contraseña, activar/desactivar y borrado; solo `ADMIN` |
+| `/admin/redactores` | Gestión de perfiles de redactor (búsqueda, filtros de rol —por defecto `EDITOR`— y estado, edición, restablecimiento de contraseña, activar/desactivar y borrado) e invitaciones: alta mediante invitación sin contraseña, enlace manual copiable si no hay SMTP y listado de invitaciones pendientes con revocación; solo `ADMIN` |
+| `/admin/auditoria` | Registro de auditoría con etiquetas legibles, código de acción y paginación de 20; solo `ADMIN` |
 | `/admin/cuenta` | Cambio de contraseña del usuario autenticado |
+| `/admin/invitar/:token` | Página pública de aceptación de invitación (contraseña y confirmación); al aceptar inicia sesión y redirige a `/admin` |
+| `/previsualizacion/:token` | Previsualización pública del artículo en cualquier estado, con aviso y `meta robots` `noindex,follow`; enlace no válido muestra un estado vacío sin filtrar datos |
 
 Detalles:
 
 - `AuthService` mantiene el access token en memoria y restaura la sesión con la cookie al
   cargar. `authInterceptor` reintenta una vez tras refrescar y redirige al login si falla.
 - `adminGuard` protege el layout; las rutas públicas siguen siendo SSR. `adminOnlyGuard`
-  protege `radar`, `agenda`, `contactos` y `redactores` y redirige a `/admin/articulos` si
-  el usuario no es `ADMIN`. La navegación del redactor muestra solo «Mis artículos»,
-  «Cuenta» y «Ver el portal», y la etiqueta del rol se muestra en español
-  («Administrador» / «Redactor»).
+  protege `radar`, `agenda`, `contactos`, `redactores` y `auditoria` y redirige a
+  `/admin/articulos` si el usuario no es `ADMIN`. La navegación del administrador tiene 8
+  enlaces (Inicio, Artículos, Radar, Agenda, Contactos, Redactores, Auditoría y Cuenta); la
+  del redactor, 3 (Inicio, Mis artículos y Cuenta); «Ver el portal ↗» queda fuera de la
+  lista. La etiqueta del rol se muestra en español («Administrador» / «Redactor»).
 - En el editor, un redactor ve el formulario en solo lectura cuando el artículo ya no es un
-  borrador (`isReadOnly`): se deshabilita el formulario, se ocultan Publicar, Archivar,
-  Despublicar, el panel de difusión en redes, «Zona peligrosa», el botón «Redes» y
-  «Restaurar», y las acciones de portada quedan deshabilitadas u ocultas. Sus borradores
-  nuevos o existentes muestran un aviso de que los cambios se guardan como borrador.
+  borrador (`isReadOnly`): en revisión avisa de que un administrador debe devolverlo a
+  borrador para poder editarlo y en publicados/archivados de que un administrador debe
+  reabrirlo. Se deshabilita el formulario, se ocultan Publicar, Archivar, Despublicar, el
+  panel de difusión en redes, «Zona peligrosa», el botón «Redes» y «Restaurar», y las
+  acciones de portada quedan deshabilitadas u ocultas. Sus borradores nuevos o existentes
+  muestran un aviso de que los cambios se guardan como borrador.
+- Flujo editorial en el editor: «Enviar a revisión» solo se muestra al redactor en
+  borradores (incluido el nuevo); guarda cambios y portada y después llama a
+  `submitReview`; si el envío falla tras guardar, el artículo sigue en borrador y se
+  muestra el error. «Programar» es solo para el administrador en artículos existentes en
+  `DRAFT` o `IN_REVIEW` y llama directamente a `scheduleArticle`; «Cancelar programación»
+  aparece si hay `scheduledAt`. Las acciones de administración dependen del estado
+  («Devolver a borrador» en `IN_REVIEW`, «Publicar» en `DRAFT`/`IN_REVIEW`, «Despublicar» en
+  `PUBLISHED`, «Archivar» si no está archivado). El bloque de previsualización está
+  disponible para administrador y autor en artículos existentes (también en solo lectura);
+  tras recargar solo se muestra el estado activo y hay que regenerar el enlace para copiar
+  la URL. Botones y autoguardado quedan bloqueados mientras hay una operación en curso.
 - El editor previsualiza Markdown con debounce de 500 ms y autoguarda a los 2,5 s de
   inactividad si el formulario es válido (nunca en solo lectura).
+- `/admin/redactores` crea la invitación sin pedir contraseña, muestra el enlace manual con
+  botón de copiar cuando la entrega es manual y lista las invitaciones pendientes con
+  acción de revocar. Las fechas del panel se formatean con `formatDateTime` en
+  `Europe/Madrid`.
 - La tarjeta «Portada» permite seleccionar imagen, alt y crédito, guardar metadatos y
   quitarla. Muestra la previsualización local antes de subir y la variante `thumb` después.
 - La tarjeta «Clasificación» usa `NameListInput`: los nombres se añaden con Enter, coma
@@ -289,24 +416,35 @@ Detalles:
 
 ## Pruebas
 
-- Backend: 93 tests unitarios y 85 de integración con Testcontainers. Los perfiles y roles
-  añaden `AdminUserIT` (6 casos: alta, filtro y actualización; validaciones de alta;
-  desactivación con invalidación inmediata de access token y login; restablecimiento de
-  contraseña con revocación de sesiones; guardas de borrado y desactivación; `403` de un
-  redactor en gestión de perfiles y resto del panel) y `EditorRoleIT` (4 casos: listado y
-  detalle solo de artículos propios; edición de borrador propio con portada, revisiones y
-  previsualización; `403` al publicar, despublicar, archivar, eliminar o difundir; el
-  administrador ve y gestiona los artículos de cualquier redactor). La portada mantiene
-  `AdminArticleCoverIT` (8 casos) y `AdminArticleIT` cubre la creación manual de bandas y
-  etiquetas y el enlace a la página de banda.
-- Frontend: 91 tests unitarios (24 ficheros; incluye páginas públicas, Lanzamientos con su
-  desplegable de género, redacción, contactos de prensa, agenda editorial, el campo de chips
-  `NameListInput`, `adminOnlyGuard`, la página de redactores y el listado de artículos por
-  rol).
+- Backend: 93 tests unitarios (20 suites) y 91 de integración con Testcontainers (16
+  suites). La sección 6 añade `EditorialWorkflowIT` (2 casos: borrador → revisión →
+  publicado, devolución a borrador, programación, cancelación y publicación automática de
+  vencidos), `PreviewAndAuditIT` (2 casos: creación/revocación/regeneración del enlace de
+  previsualización, acceso público con `no-store` y `noindex`, y registro de auditoría solo
+  para `ADMIN`) y `DashboardIT` (2 casos: contadores y listas del resumen editorial y
+  alcance limitado del redactor). `AdminUserIT` (6 casos) cubre ahora invitaciones: alta y
+  listado de pendientes, entrega manual sin SMTP, revocación, aceptación con creación de
+  perfil y sesión, validaciones y errores (`INV-*`), y `403` de un redactor. Se mantienen
+  `EditorRoleIT` (4 casos), `AdminArticleCoverIT` (8 casos) y `AdminArticleIT` (12 casos).
+- Frontend: 33 ficheros y 169 tests unitarios en verde (páginas públicas, Lanzamientos,
+  redacción, flujo editorial del editor, dashboard, auditoría, invitaciones, contactos de
+  prensa, agenda editorial, campo de chips `NameListInput`, `adminOnlyGuard`, página de
+  redactores y listado de artículos por rol).
+- E2E (Playwright): 46 tests (42 de escritorio + 4 móviles): 15 de accesibilidad (14
+  páginas públicas nuevas incluidas invitación y previsualización no válidas + login y
+  panel con las 7 páginas de administración nuevas), 8 de administración (dashboard,
+  invitaciones y auditoría; flujo completo de redactor invitado con previsualización,
+  revisión, programación/cancelación, devolución, publicación y solo lectura; CRUD de
+  artículos y lanzamientos; filtros; contactos; agenda), 19 públicos y 4 móviles. Cero
+  violaciones axe WCAG 2.1 AA y sin scroll horizontal a 390/412 px en las páginas nuevas.
+- Lighthouse (móvil, 5 pasadas, mediana del 2026-12-23): rendimiento 0,93 en portada, 0,96
+  en Noticias, 0,90 en detalle y 1,00 en Sobre; accesibilidad, buenas prácticas y SEO 1,00
+  en las cuatro URLs.
 - Verificación manual en navegador: login, restauración de sesión, guard, CRUD de
   artículos y clasificación manual, subida y reemplazo de portada con variantes, borrado
-  conjunto, revisiones, 404/410 públicos, logout y flujo de roles (alta de redactor,
-  borradores propios, solo lectura y bloqueo de acciones administrativas).
+  conjunto, revisiones, 404/410 públicos, logout, flujo de roles con invitación y
+  aceptación, resumen editorial, auditoría y revisión visual móvil/escritorio de las
+  páginas nuevas.
 
 Cubierto en M4: Testcontainers, e2e Playwright y auditoría a11y. Ver
 [`05-calidad.md`](./05-calidad.md).
@@ -318,7 +456,12 @@ Cubierto en M4: Testcontainers, e2e Playwright y auditoría a11y. Ver
 - El volumen `media` persiste `/app/data/media`.
 - Caddy enruta `/media/*` a la API además de `/api/*` y `/actuator/*`.
 - Variables nuevas en Compose: `JWT_SECRET`, `AUTH_COOKIE_SECURE`, `AUTH_COOKIE_DOMAIN`,
-  `STORAGE_PUBLIC_BASE_URL`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_DISPLAY_NAME`.
+  `STORAGE_PUBLIC_BASE_URL`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_DISPLAY_NAME`,
+  `INVITATION_TTL`, `PUBLISHING_ENABLED`, `PUBLISHING_CHECK_INTERVAL`, `MAIL_FROM` y las
+  opcionales de SMTP (`SPRING_MAIL_HOST`, `SPRING_MAIL_PORT`, `SPRING_MAIL_USERNAME`,
+  `SPRING_MAIL_PASSWORD`, `SPRING_MAIL_SMTP_AUTH`, `SPRING_MAIL_SMTP_STARTTLS_ENABLE`).
+  Sin `SPRING_MAIL_HOST` el envío de invitaciones es manual; `PUBLISHING_ENABLED=false`
+  desactiva la publicación automática programada.
 - `JWT_SECRET` es obligatorio en producción (mínimo 32 bytes). Los perfiles `dev`/`local`
   y el Compose por defecto usan una clave de desarrollo; nunca reutilices esa clave fuera
   de tu máquina.

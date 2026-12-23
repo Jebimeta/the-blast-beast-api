@@ -67,15 +67,50 @@ Autenticación JWT stateless con refresco en cookie `HttpOnly`:
 | POST | `/api/v1/auth/logout` | Revoca el refresco y borra la cookie |
 | GET | `/api/v1/auth/me` | Usuario autenticado |
 | POST | `/api/v1/auth/password` | Cambia la contraseña del usuario autenticado y revoca sus sesiones |
+| GET | `/api/v1/auth/invitations/{token}` | Invitación vigente: correo, nombre y caducidad |
+| POST | `/api/v1/auth/invitations/accept` | `{token, password}`: crea el perfil `EDITOR` `ACTIVE`, devuelve `AuthResponse`, fija la cookie de refresco y audita `invitation.accept` |
+| GET | `/api/v1/preview/{token}` | Previsualización pública de un artículo en cualquier estado (`Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`); `404 PREV-001` si el token no existe o fue revocado |
 
-El panel usa `/api/v1/admin/**` (artículos, revisiones, portada, perfiles, taxonomías,
-radar, agenda y contactos) y `/api/v1/admin/articles/preview`. Todo exige
-`Authorization: Bearer`: `GET /api/v1/admin/categories` y `/api/v1/admin/articles/**`
-admiten `ADMIN` y `EDITOR`, y el resto exige `ADMIN`. Un `EDITOR` solo ve y edita sus
-propios borradores y consulta en solo lectura sus artículos publicados o archivados; no
-publica, despublica, archiva, elimina ni genera difusión social.
+El panel usa `/api/v1/admin/**` (artículos, revisiones, portada, perfiles, invitaciones,
+taxonomías, radar, agenda, contactos, resumen editorial y auditoría) y
+`/api/v1/admin/articles/preview`. Todo exige `Authorization: Bearer`:
+`GET /api/v1/admin/categories`, `/api/v1/admin/articles/**` y `GET /api/v1/admin/dashboard`
+admiten `ADMIN` y `EDITOR`, y el resto exige `ADMIN` (la auditoría y la gestión de perfiles e
+invitaciones son solo de `ADMIN`). Un `EDITOR` solo ve y edita sus propios borradores,
+envía sus artículos a revisión y gestiona su enlace de previsualización; consulta en solo
+lectura el resto de sus piezas (en revisión, publicadas o archivadas); no programa, publica,
+despublica, archiva, elimina ni genera difusión social.
 `POST /api/v1/admin/articles/{id}/social-summary` (solo `ADMIN`) genera textos editables
 para redes sociales; nunca publica, solo devuelve las variantes al panel.
+
+Flujo editorial, publicación programada y auditoría (sección 6):
+
+- `POST /api/v1/admin/articles/{id}/submit-review` (autor o `ADMIN`, solo desde `DRAFT`)
+  exige contenido y portada listos (`400 ART-005`) y pasa a `IN_REVIEW`; desde otro estado
+  responde `409 ART-006`. El redactor en `IN_REVIEW` queda en solo lectura (`403 AUTH-003`).
+- `POST /api/v1/admin/articles/{id}/return-to-draft` (`ADMIN`, desde `IN_REVIEW`) devuelve a
+  borrador y limpia la programación. `publish` admite `DRAFT`/`IN_REVIEW`; `publish`,
+  `unpublish` y `archive` limpian `scheduledAt`.
+- `POST /api/v1/admin/articles/{id}/schedule` (`ADMIN`) programa una fecha futura
+  (`400 ART-007` si no lo es; `ART-005` si faltan requisitos; `ART-006` si el estado no es
+  `DRAFT`/`IN_REVIEW`), pasa a `IN_REVIEW` y fija `submittedAt` si faltaba.
+  `DELETE .../schedule` cancela la programación y deja el artículo en `IN_REVIEW`.
+  `ScheduledPublishingService.publishDue()` revisa cada minuto (`PUBLISHING_CHECK_INTERVAL`,
+  desactivable con `PUBLISHING_ENABLED`) y publica los vencidos fijando
+  `publishedAt = scheduledAt`, limpiando `scheduledAt` y auditando `article.publish_scheduled`
+  como «Sistema».
+- `POST/DELETE /api/v1/admin/articles/{id}/preview-link` (administrador o autor) crea o
+  regenera (`200 PreviewLinkResponse {url, createdAt}`) o revoca (`204`; `404 PREV-001` si no
+  hay enlace) el enlace `{SITE_BASE_URL}/previsualizacion/{token}`. El token solo se guarda
+  como SHA-256 (`articles.preview_token_hash`, único); `AdminArticleDetail.previewActive`
+  indica si hay enlace activo.
+- `GET /api/v1/admin/dashboard` devuelve un resumen editorial con contadores y hasta 5
+  artículos por lista (`drafts`, `inReview`, `scheduled`, `missingCover`, `missingAlt`,
+  `upcomingReleases`); el `EDITOR` solo ve sus artículos y los lanzamientos próximos son
+  globales.
+- `GET /api/v1/admin/audit` (`ADMIN`) devuelve la auditoría paginada (`page`, `size`), los
+  más recientes primero: acciones de artículos, perfiles e invitaciones con instantánea del
+  actor en `audit_log`.
 
 - El access token dura 15 minutos y vive solo en memoria del navegador.
 - El refresh token es opaco, se guarda hasheado y rota en cada uso. La reutilización de un
@@ -90,20 +125,34 @@ para redes sociales; nunca publica, solo devuelve las variantes al panel.
 - Markdown: commonmark + tablas GFM + autolinks, saneado con la lista blanca de OWASP.
 - Cada actualización guarda una revisión restaurable.
 
-### Perfiles y roles
+### Perfiles, roles e invitaciones
 
-- `ADMIN` ve y gestiona todo el panel, incluidos los perfiles de redactor.
-- `EDITOR` solo accede a «Mis artículos» y «Cuenta»; los límites se aplican también en la
+- `ADMIN` ve y gestiona todo el panel, incluidos los perfiles de redactor, las invitaciones,
+  la auditoría y el resumen editorial.
+- `EDITOR` ve «Inicio», «Mis artículos» y «Cuenta»; los límites se aplican también en la
   API (`403`).
-- Gestión de perfiles (solo `ADMIN`): `GET/POST /api/v1/admin/users`,
-  `PUT/DELETE /api/v1/admin/users/{id}` y `POST /api/v1/admin/users/{id}/password`. El alta
-  crea siempre un `EDITOR` `ACTIVE` y `PUT` no cambia el rol. Errores: `USER-001` (perfil
-  inexistente), `USER-002` (correo duplicado), `USER-003` (acción sobre el propio perfil),
-  `USER-004` (administrador protegido), `USER-005` (perfil con artículos o revisiones) y
-  `USER-006` (último administrador activo).
+- **Invitaciones** (solo `ADMIN`): `GET/POST /api/v1/admin/users/invitations` y
+  `DELETE /api/v1/admin/users/invitations/{id}`. `POST` recibe `{displayName, email}`, revoca
+  las invitaciones pendientes previas del mismo correo y devuelve
+  `InvitationCreatedResponse {invitation, delivery, invitationUrl?}` (`delivery`: `manual` o
+  `email`). El alta directa `POST /api/v1/admin/users` se eliminó: el perfil nuevo nace al
+  aceptar la invitación con su propia contraseña (12–200 caracteres) como `EDITOR` `ACTIVE`.
+  El enlace dura 72 h (`INVITATION_TTL`), es de un solo uso y solo se guarda su hash
+  SHA-256. Errores: `INV-001` (inexistente), `INV-002` (caducada, `410`), `INV-003` (ya
+  aceptada, `410`) e `INV-004` (revocada o cerrada, `409`).
+- **Envío por email opcional**: con `SPRING_MAIL_HOST` definido (y `MAIL_FROM`, usuario y
+  contraseña si el proveedor los pide) la API envía la invitación por SMTP; si no hay SMTP o
+  falla el envío, devuelve `delivery: manual` con la URL para compartirla a mano. La creación
+  de la invitación nunca falla por un problema de correo.
+- Gestión de perfiles (solo `ADMIN`): `GET /api/v1/admin/users`,
+  `PUT/DELETE /api/v1/admin/users/{id}` y `POST /api/v1/admin/users/{id}/password`. `PUT` no
+  cambia el rol. Errores: `USER-001` (perfil inexistente), `USER-002` (correo duplicado),
+  `USER-003` (acción sobre el propio perfil), `USER-004` (administrador protegido),
+  `USER-005` (perfil con artículos o revisiones) y `USER-006` (último administrador activo).
 - `JwtAuthenticationFilter` relee el usuario en cada petición y exige `ACTIVE`: desactivar
   o eliminar un perfil invalida su access token al instante (`401 AUTH-004`). Desactivar o
   restablecer la contraseña revoca además los refresh tokens.
+- Mejora futura no implementada: autenticación en dos pasos (2FA).
 
 Detalle completo en [M2 — Redacción](./docs/03-redaccion.md).
 
@@ -243,7 +292,8 @@ Credenciales del seed de desarrollo:
 redaccion@theblastbeast.com / Redaccion2026!
 ```
 
-Es un perfil `ADMIN`; los redactores (`EDITOR`) se crean desde `/admin/redactores`.
+Es un perfil `ADMIN`; los redactores (`EDITOR`) se invitan desde `/admin/redactores` y
+aceptan el enlace en `/admin/invitar/{token}` eligiendo su contraseña.
 
 En producción, si la tabla de usuarios está vacía, la API crea un ADMIN con
 `ADMIN_EMAIL` y `ADMIN_PASSWORD`.
@@ -261,10 +311,12 @@ export DB_PASSWORD=blastbeast
 - Swagger UI: http://localhost:8080/swagger-ui.html
 - Health: http://localhost:8080/actuator/health
 
-Flyway aplica las migraciones `V1`–`V5` en el primer arranque: 16 tablas de dominio,
+Flyway aplica las migraciones `V1`–`V6` en el primer arranque: 18 tablas de dominio,
 `flyway_schema_history`, extensión `pg_trgm`, búsqueda full-text en español sobre
-`articles.search_vector`, las cuatro categorías base que usa el editor (`V4`) y la
-normalización idempotente del catálogo de géneros del radar (`V5`). No hay
+`articles.search_vector`, las cuatro categorías base que usa el editor (`V4`), la
+normalización idempotente del catálogo de géneros del radar (`V5`) y el flujo editorial de
+la sección 6 (`V6`: estado `IN_REVIEW`, `submitted_at`, `scheduled_at`,
+`preview_token_hash`, `preview_created_at`, `user_invitations` y `audit_log`). No hay
 `ddl-auto: update`.
 
 ## Tests
@@ -277,22 +329,25 @@ normalización idempotente del catálogo de géneros del radar (`V5`). No hay
 sobre servicios, mappers y controladores (incluido `ReleaseGenreTest` con el catálogo de 16
 géneros, alias y validación).
 
-**Tests de integración** (Failsafe, PostgreSQL real): 85 tests en `src/test/java/com/theblastbeast/it`
+**Tests de integración** (Failsafe, PostgreSQL real): 91 tests en `src/test/java/com/theblastbeast/it`
 que arrancan un contenedor `postgres:17-alpine` con Testcontainers, aplican Flyway y prueban
 la API completa vía HTTP: lectura pública, autenticación y rotación de refrescos, cambio de
 contraseña y bloqueo por intentos, CRUD editorial con revisiones, taxonomía, medios con
-variantes WebP, perfiles de redacción y roles (`AdminUserIT`, 6 tests: alta, filtros,
-actualización, validaciones, desactivación con invalidación inmediata de sesión,
-restablecimiento de contraseña, guardas de borrado/desactivación y `403` de un redactor),
-límites del rol `EDITOR` (`EditorRoleIT`, 4 tests: solo artículos propios, edición de
-borradores con portada, `403` en acciones editoriales y control total del administrador),
-lanzamientos (listado público desde hoy con facetas, totales y paginación sobre los
-vigentes; filtros por slug y etiqueta, alias heredados y género editorial validado; el
-histórico sigue en el panel), agenda, resumen social y sitemap/robots/feed global.
+variantes WebP, invitaciones y perfiles de redacción (`AdminUserIT`, 6 tests: crear y listar
+invitaciones, entrega manual sin SMTP, revocación, aceptación con perfil `EDITOR` y sesión,
+validaciones y errores `INV-*`, filtros, actualización, desactivación con invalidación
+inmediata de sesión, restablecimiento de contraseña, guardas de borrado/desactivación y
+`403` de un redactor), límites del rol `EDITOR` (`EditorRoleIT`, 4 tests), flujo editorial y
+publicación programada (`EditorialWorkflowIT`, 2 tests), previsualización y auditoría
+(`PreviewAndAuditIT`, 2 tests), resumen editorial (`DashboardIT`, 2 tests), lanzamientos
+(listado público desde hoy con facetas, totales y paginación sobre los vigentes; filtros por
+slug y etiqueta, alias heredados y género editorial validado; el histórico sigue en el
+panel), agenda, resumen social y sitemap/robots/feed global.
 
 **Cobertura** (JaCoCo): el build falla si la cobertura de líneas de
 `com.theblastbeast.service` baja del 70 %. El informe se genera en `target/site/jacoco/`.
-Cobertura actual: **93,5 % de líneas** (1747/1868) y 73,4 % de ramas (475/647).
+Cobertura actual: **93,5 % de líneas** (2114/2262) y 73,1 % de ramas (543/743). El paquete
+`com.theblastbeast.service.social` se mide aparte: 88,8 % de líneas y 54,9 % de ramas.
 
 > Los tests de integración necesitan Docker en marcha. En CI, `ubuntu-latest` ya lo incluye.
 > Un único contenedor `postgres:17-alpine` se reutiliza durante toda la ejecución; entre
@@ -326,6 +381,14 @@ nativa para generar las variantes WebP. En Alpine caerían a PNG. Los medios se 
 | `STORAGE_LOCAL_ROOT` | no | Directorio de medios (`./data/media` por defecto) |
 | `STORAGE_PUBLIC_BASE_URL` | sí | URL pública de medios (`https://dominio/media`) |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | no | Bootstrap del primer ADMIN si no hay usuarios |
+| `INVITATION_TTL` | no | Validez de las invitaciones de redactor (`PT72H`) |
+| `PUBLISHING_ENABLED` | no | Publicación automática de artículos programados (`true`) |
+| `PUBLISHING_CHECK_INTERVAL` | no | Frecuencia de revisión de vencidos (`PT1M`) |
+| `MAIL_FROM` | no | Remitente de las invitaciones por correo (`no-reply@theblastbeast.com`) |
+| `SPRING_MAIL_HOST` | no | Servidor SMTP para invitaciones; vacío = entrega manual del enlace |
+| `SPRING_MAIL_PORT` | no | Puerto SMTP (`587` por defecto en `.env.example` y Compose) |
+| `SPRING_MAIL_USERNAME` / `SPRING_MAIL_PASSWORD` | no | Credenciales SMTP si el proveedor las exige |
+| `SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH` / `SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE` | no | Autenticación y STARTTLS del SMTP (`true` por defecto) |
 | `TICKETMASTER_ENABLED` | no | Activa la sincronización con Ticketmaster (`false`) |
 | `TICKETMASTER_API_KEY` | no | Clave gratuita; vacía = sincronización omitida |
 | `TICKETMASTER_CLASSIFICATION_NAMES` | no | Géneros de Ticketmaster (`Metal,Hard Rock`) |
@@ -340,7 +403,7 @@ nativa para generar las variantes WebP. En Alpine caerían a PNG. Los medios se 
 - [Auditoría de los repos de referencia](./docs/00-auditoria-repos.md)
 - [Arquitectura, modelo de datos, API y roadmap](./docs/01-arquitectura.md)
 - [M1 — Lectura pública: endpoints, seed y SEO](./docs/02-lectura-publica.md)
-- [M2 — Redacción: auth, CRUD, medios, revisiones y panel](./docs/03-redaccion.md)
+- [M2 — Redacción: auth, invitaciones, flujo editorial, previsualización, auditoría, panel, CRUD, medios y revisiones](./docs/03-redaccion.md)
 - [M3 — SEO técnico: sitemap, robots, RSS, JSON-LD y prerender selectivo](./docs/04-seo.md)
 - [M4 — Calidad: Testcontainers, cobertura, e2e, accesibilidad y rendimiento](./docs/05-calidad.md)
 - [M5 — Producción: VPS, TLS, backups, monitorización y RGPD](./docs/06-produccion.md)
@@ -349,11 +412,14 @@ nativa para generar las variantes WebP. En Alpine caerían a PNG. Los medios se 
 
 - [x] **M0** Fundaciones: contrato, Flyway, seguridad base, ProblemDetail, Docker, CI
 - [x] **M1** Lectura pública: artículos, categorías, bandas, búsqueda full-text, seed
-- [x] **M2** Redacción: JWT con refresh en cookie HttpOnly, perfiles con rol (`ADMIN`/`EDITOR`), CRUD, medios, revisiones y difusión en redes
+- [x] **M2** Redacción: JWT con refresh en cookie HttpOnly, perfiles con rol (`ADMIN`/`EDITOR`), invitaciones por email, flujo borrador → revisión → publicado con programación, previsualización, auditoría, resumen editorial, CRUD, medios, revisiones y difusión en redes
 - [x] **M3** SEO: sitemap, robots, RSS, JSON-LD y prerender selectivo
 - [x] **M4** Calidad: Testcontainers, JaCoCo, Playwright, axe AA y Lighthouse
 - [ ] **M5** Producción: infraestructura, TLS, backups y monitorización implementados y
-  validados en local; falta el despliegue real (VPS, dominio, SSH y datos legales)
+  validados en local; falta el despliegue real (VPS, dominio, SSH, correo y datos legales)
+
+Mejora futura de seguridad (no implementada): 2FA para los perfiles de redacción y
+administración.
 
 En producción la API se ejecuta con `SPRING_PROFILES_ACTIVE=prod`, sin seed, con
 `ddl-auto: validate`, Flyway activo y springdoc desactivado. El stack completo, los

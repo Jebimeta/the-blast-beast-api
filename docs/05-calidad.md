@@ -1,16 +1,17 @@
 # M4 — Calidad: integración real, e2e, accesibilidad y rendimiento
 
-> Estado: actualizado el 2026-12-22; tests unitarios, integración y e2e verificados tras
-> añadir la portada sin artículos repetidos y sus bloques de próximos lanzamientos y
-> conciertos, la limpieza de datos de los e2e en `finally` (también si un test falla),
-> retirar los artículos de prueba de la base local, completar el responsive de
-> Lanzamientos, la cinta de «Última hora» y la navegación, con proyecto móvil de Playwright
-> incluido, y cerrar la prioridad 4 (tiempo de lectura, etiquetas clicables y compartir en
-> el detalle). Se mantienen los perfiles con rol (`ADMIN`/`EDITOR`), la gestión de redactores
-> y los límites de redacción por rol, además del esqueleto de carga y Lanzamientos acotado a
-> los vigentes. La última pasada local de Lighthouse (2026-12-22) superó todos los
-> umbrales; las cifras detalladas son de esa ejecución. Este documento describe lo que hay
-> construido, no lo que se planea.
+> Estado: actualizado el 2026-12-23; tests unitarios, integración y e2e verificados tras
+> cerrar la sección 6 (invitaciones por email, flujo borrador → revisión → publicado,
+> publicación programada, enlace de previsualización, auditoría y resumen editorial) y
+> mantener la portada sin artículos repetidos y sus bloques de próximos lanzamientos y
+> conciertos, la limpieza de datos de los e2e en `finally` (también si un test falla), el
+> responsive de Lanzamientos, la cinta de «Última hora», la navegación, el proyecto móvil de
+> Playwright y la prioridad 4 (tiempo de lectura, etiquetas clicables y compartir en el
+> detalle). Se mantienen los perfiles con rol (`ADMIN`/`EDITOR`), la gestión de redactores
+> por invitación y los límites de redacción por rol, además del esqueleto de carga y
+> Lanzamientos acotado a los vigentes. La última pasada local de Lighthouse (2026-12-23)
+> superó todos los umbrales; las cifras detalladas son de esa ejecución. Este documento
+> describe lo que hay construido, no lo que se planea.
 
 ## Alcance
 
@@ -21,9 +22,9 @@ en CI, así que una regresión rompe el build.
 
 | Pieza | Herramienta | Criterio |
 |---|---|---|
-| Integración backend | Testcontainers + Failsafe | PostgreSQL 17 real, 85 tests |
+| Integración backend | Testcontainers + Failsafe | PostgreSQL 17 real, 91 tests |
 | Cobertura | JaCoCo | Líneas de `com.theblastbeast.service` ≥ 70 % |
-| E2E | Playwright | 43 tests sobre el stack completo (39 escritorio + 4 móvil) |
+| E2E | Playwright | 46 tests sobre el stack completo (42 escritorio + 4 móvil) |
 | Accesibilidad | `@axe-core/playwright` | WCAG 2.1 AA, 0 violaciones |
 | Rendimiento y SEO | Lighthouse CI | Móvil: 90 / 95 / 90 / 95 |
 
@@ -47,7 +48,7 @@ regression` y monitorización de producción. Eso pertenece a M5.
 - **Utilidades de siembra.** `seedUser`, `seedCategory`, `seedBand`, `seedTag`,
   `seedArticle`, `loginAsAdmin` y `refreshCookie` evitan repetir *setup* en cada test.
 
-Distribución de los 85 tests de integración:
+Distribución de los 91 tests de integración:
 
 | Clase | Tests | Qué cubre |
 |---|---|---|
@@ -57,8 +58,11 @@ Distribución de los 85 tests de integración:
 | `ConcertIT` | 11 | Agenda pública, detalle, filtros, contrato sin precios y administración de la agenda |
 | `AdminTaxonomyIT` | 6 | Categorías, bandas y etiquetas |
 | `AdminArticleCoverIT` | 8 | Subida multipart, variantes WebP, reemplazo, metadatos, borrado conjunto y publicación con portada |
-| `AdminUserIT` | 6 | Perfiles de redacción: alta como `EDITOR`, filtro y actualización; validaciones de alta; desactivación con invalidación inmediata del access token y del login; restablecimiento de contraseña con revocación de sesiones; guardas de borrado/desactivación (autoperfil, administradores, perfiles con contenido, último administrador); `403` de un redactor en gestión de perfiles y resto del panel |
+| `AdminUserIT` | 6 | Invitaciones y perfiles de redacción: crear y listar invitaciones pendientes, entrega manual sin SMTP, revocación, aceptación con creación de perfil `EDITOR` y sesión, validaciones y errores (`INV-*`), `403` de un redactor en gestión de perfiles; perfiles: filtro, actualización, desactivación con invalidación inmediata del access token y del login, restablecimiento de contraseña con revocación de sesiones y guardas de borrado/desactivación |
 | `EditorRoleIT` | 4 | Rol `EDITOR`: listado y detalle solo de artículos propios; edición de borrador propio con portada, revisiones y previsualización; `403` al publicar, despublicar, archivar, eliminar o difundir; el administrador ve y gestiona artículos de cualquier redactor |
+| `EditorialWorkflowIT` | 2 | Flujo borrador → revisión → publicado: envío a revisión con requisitos y estado inválido, solo lectura del redactor en revisión, devolución a borrador y limpieza de programación; programación, cancelación y publicación automática de vencidos (`article.publish_scheduled` como «Sistema») |
+| `PreviewAndAuditIT` | 2 | Enlace de previsualización: crear, regenerar, revocar y `PREV-001`; acceso público en cualquier estado con `Cache-Control: no-store` y `X-Robots-Tag: noindex, nofollow`; auditoría de acciones y `GET /api/v1/admin/audit` solo para `ADMIN` |
+| `DashboardIT` | 2 | Resumen editorial: contadores, listas de hasta 5 ordenadas, portada y texto alternativo ausentes y lanzamientos próximos; alcance limitado del redactor a sus artículos con lanzamientos globales |
 | `AdminPressContactsIT` | 1 | CSV de contactos autenticado y 401 sin sesión |
 | `ReleaseIT` | 5 | Lanzamientos: listado público desde hoy (Europe/Madrid) con facetas canónicas, totales y paginación solo sobre vigentes; exclusión de pasados/ocultos en listado, facetas y calendario ICS; filtro por slug/etiqueta y alias heredados; CRUD editorial con histórico y validaciones (incluido género inválido `GEN-001`) |
 | `CorsIT` | 4 | Preflight y peticiones reales desde el origen del sitio y desde uno ajeno |
@@ -87,8 +91,8 @@ donde una regla global se diluiría entre mappers y VOs generados.
 
 | Métrica (servicios) | Valor |
 |---|---|
-| Líneas | **1747 / 1868 = 93,5 %** |
-| Ramas | 475 / 647 = 73,4 % |
+| Líneas | **2114 / 2262 = 93,5 %** |
+| Ramas | 543 / 743 = 73,1 % |
 
 El informe HTML queda en `target/site/jacoco/index.html` y CI publica el `.exec`, el XML y
 los reportes de Surefire/Failsafe como artefactos.
@@ -102,8 +106,8 @@ permite apuntar a otro entorno.
 | Spec | Tests | Contenido |
 |---|---|---|
 | `e2e/public.spec.ts` | 19 | Portada y navegación estática, portada sin artículos repetidos entre titular, secundarios y últimas (máximo seis tarjetas en últimas), bloques de portada con 3 próximos lanzamientos y 3 próximos conciertos, enlaces a `/lanzamientos` y `/agenda` y salto a `/agenda#<slug>`, cinta con pausa/play, hover/focus y `prefers-reduced-motion`, volver arriba, detalle con tiempo de lectura, etiquetas enlazadas, bandas, enlaces sociales, copia del enlace y menú nativo simulado, filtrado de Noticias por etiqueta (título, canonical, chip, «Quitar filtro», estado vacío y paginación con `tag`), Noticias con todos los artículos publicados sin filtro por categoría, esqueleto de carga con una respuesta de API retrasada, redirects heredados (`/categorias/*`, `/radar`), Lanzamientos (desplegable de género con «Todos» y 16 géneros, tabla con columna Tipo sin filtro de formato, paginación, estados e ICS), cabecera con secciones/buscador y tabla de Lanzamientos sin scroll horizontal a 768 y 905 px, búsqueda, agenda, 404 real, 404 con buscador/aleatorio, estáticas, sitemap/robots/feed global y `301` de feeds antiguos |
-| `e2e/admin.spec.ts` | 7 | Login obligatorio, ciclo crear→clasificar a mano→publicar→verificar→borrar, CRUD del radar con selector de género y aparición en Lanzamientos, filtros, contactos de prensa, agenda editorial y flujo de roles: el administrador crea un redactor en `/admin/redactores`, el redactor solo ve «Mis artículos»/«Cuenta» y es redirigido desde `/admin/radar`, crea un borrador con portada sin botones editoriales ni panel de difusión, la API le responde `403` en publicar y secciones de administración y `200` en sus artículos, el administrador publica, el redactor lo ve en solo lectura y el administrador elimina el artículo y el perfil. Los tests que crean artículo, lanzamiento o perfil limpian en `finally` por la API de administración aunque fallen antes del borrado por la UI |
-| `e2e/a11y.spec.ts` | 13 | axe sobre 12 páginas públicas (incluidas Noticias, Noticias filtradas por etiqueta y Lanzamientos), login y panel autenticado (incluida `/admin/redactores`) |
+| `e2e/admin.spec.ts` | 8 | Login obligatorio y redirección a `/admin`; resumen editorial con contadores, invitaciones pendientes y auditoría; ciclo crear→clasificar a mano→publicar→verificar→borrar; CRUD del radar con selector de género y aparición en Lanzamientos; filtros; contactos de prensa; agenda editorial; y flujo completo de rol redactor con invitación: el administrador invita desde `/admin/redactores` y copia el enlace manual, el redactor lo acepta en `/admin/invitar/:token` con su contraseña y entra a `/admin`, crea un borrador con portada, genera enlace de previsualización y comprueba `/previsualizacion/:token`, lo envía a revisión, el administrador programa y cancela la programación, lo devuelve a borrador, lo publica, el redactor lo ve en solo lectura y la API le responde `403` en publicar y secciones de administración; limpieza final por API. Los tests que crean artículo, lanzamiento, invitación o perfil limpian en `finally` por la API de administración aunque fallen antes del borrado por la UI |
+| `e2e/a11y.spec.ts` | 15 | axe sobre 14 páginas públicas (incluidas Noticias, Noticias filtradas por etiqueta, Lanzamientos, invitación no válida y previsualización no disponible), login y panel autenticado (incluidas las 7 páginas nuevas de administración) |
 | `e2e/mobile.spec.ts` | 4 | Proyecto `mobile-chromium` (Pixel 7, solo Chromium): portada con menú hamburguesa, buscador, bloques de próximos lanzamientos y conciertos apilados sin scroll horizontal, cinta sin recorte y pausa/play; Lanzamientos con tarjetas móviles, filtro, paginación, ids únicos, axe y sin scroll horizontal; Agenda con calendario, filtros y paginación; detalle con lectura, etiquetas, compartir, relacionadas y cinta y salto a Noticias filtradas por etiqueta, sin scroll horizontal |
 
 Detalles que hacen la suite fiable:
@@ -116,11 +120,12 @@ Detalles que hacen la suite fiable:
   borran en un bloque `finally` mediante la API de administración (el artículo se localiza
   por su `id` o, si aún no se conoce, por su título). Así un fallo intermedio no deja restos
   en la base.
-- El test de roles crea un redactor y un borrador con marca de tiempo, usa un segundo
-  contexto de navegador para la sesión del redactor y, al final, el administrador elimina
-  el artículo y después el perfil. Como el perfil no se puede borrar mientras tenga
-  artículos (`USER-005`), el orden de limpieza importa; el `finally` cierra el contexto del
-  redactor y borra primero el artículo y después el perfil.
+- El test de roles invita a un redactor con marca de tiempo, usa un segundo contexto de
+  navegador para aceptar la invitación y operar como redactor, y al final el administrador
+  revoca las invitaciones pendientes, elimina el artículo y después el perfil. Como el
+  perfil no se puede borrar mientras tenga artículos (`USER-005`), el orden de limpieza
+  importa; el `finally` cierra el contexto del redactor, revoca invitaciones pendientes del
+  correo de prueba (`revokeTestInvitations`), borra primero el artículo y después el perfil.
 - Los tests de accesibilidad recorren las rutas principales y el panel autenticado, no
   solo una página de muestra; el proyecto móvil audita además las tarjetas de Lanzamientos
   con axe.
@@ -172,18 +177,20 @@ ejecuciones (arranque en frío de SSR, JIT de la API, cachés vacías): la misma
 puede dar 0,73 y 0,97 seguidas. Con `numberOfRuns: 5` y `aggregationMethod: 'median'` el
 resultado no lo decide un pico puntual, pero una regresión real sigue suspendiendo.
 
-Mediana de la última ejecución local completa (2026-12-22, posterior a la prioridad 4:
-tiempo de lectura, etiquetas clicables y compartir):
+Mediana de la última ejecución local completa (2026-12-23, tras la sección 6: invitaciones,
+flujo editorial, auditoría, previsualización y resumen editorial):
 
 | URL | Performance | A11y | Buenas prácticas | SEO |
 |---|---|---|---|---|
-| `/` | 0,92 | 1,00 | 1,00 | 1,00 |
-| `/articulos` | 0,98 | 1,00 | 1,00 | 1,00 |
-| `/articulos/metallica-anuncia-gira-europea-2027` | 0,92 | 1,00 | 1,00 | 1,00 |
+| `/` | 0,93 | 1,00 | 1,00 | 1,00 |
+| `/articulos` | 0,96 | 1,00 | 1,00 | 1,00 |
+| `/articulos/metallica-anuncia-gira-europea-2027` | 0,90 | 1,00 | 1,00 | 1,00 |
 | `/sobre` | 1,00 | 1,00 | 1,00 | 1,00 |
 
-La pasada local del 2026-12-22 superó todas las aserciones y la workflow Web reejecuta
-Lighthouse CI sobre el stack limpio tras cada cambio.
+La pasada local del 2026-12-23 superó todas las aserciones (la primera ejecución de ese día
+tuvo picos puntuales de TBT por contención de la máquina; la segunda, con la máquina en
+calma, dio los valores de la tabla) y la workflow Web reejecuta Lighthouse CI sobre el stack
+limpio tras cada cambio.
 
 ### Lo que costó llegar ahí
 
@@ -206,7 +213,8 @@ y Angular excluye del transfer cache las respuestas con `Cache-Control` no cache
 | Ruta | Cabecera |
 |---|---|
 | `GET /api/v1/**` público (artículos, categorías, búsqueda, ping) | `public, max-age=60, stale-while-revalidate=30` |
-| `/api/v1/auth/**` y `/api/v1/admin/**` | `no-store` |
+| `/api/v1/auth/**` (incluida la consulta pública de invitación) y `/api/v1/admin/**` | `no-store` |
+| `/api/v1/preview/**` | `no-store` y `X-Robots-Tag: noindex, nofollow` |
 | `/sitemap.xml`, `/robots.txt`, `/feed.xml` | Las suyas propias, de M3 |
 
 El filtro corre con `Ordered.HIGHEST_PRECEDENCE + 10` para escribir antes de que Spring

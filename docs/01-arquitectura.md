@@ -99,6 +99,8 @@ erDiagram
     USERS ||--o{ ARTICLES : escribe
     USERS ||--o{ ARTICLE_REVISIONS : edita
     USERS ||--o{ REFRESH_TOKENS : posee
+    USERS ||--o{ USER_INVITATIONS : invita
+    USERS ||--o{ AUDIT_LOG : actor
     CATEGORIES ||--o{ ARTICLES : clasifica
     ARTICLES }o--|| MEDIA_ASSETS : portada
     ARTICLES ||--o{ ARTICLE_REVISIONS : historial
@@ -125,14 +127,39 @@ erDiagram
         bigint category_id FK
         bigint author_id FK
         bigint cover_media_id FK
-        varchar status "DRAFT | PUBLISHED | ARCHIVED"
+        varchar status "DRAFT | IN_REVIEW | PUBLISHED | ARCHIVED"
         timestamptz published_at
+        timestamptz submitted_at
+        timestamptz scheduled_at
+        varchar preview_token_hash UK
+        timestamptz preview_created_at
         int reading_minutes
         varchar seo_title
         varchar seo_description
         tsvector search_vector
         timestamptz created_at
         timestamptz updated_at
+    }
+    USER_INVITATIONS {
+        bigint id PK
+        varchar email
+        varchar display_name
+        varchar token_hash UK
+        timestamptz expires_at
+        timestamptz accepted_at
+        timestamptz revoked_at
+        bigint created_by FK
+        timestamptz created_at
+    }
+    AUDIT_LOG {
+        bigint id PK
+        bigint actor_id FK "nullable, on delete set null"
+        varchar actor_name
+        varchar action
+        varchar entity_type
+        bigint entity_id
+        text summary
+        timestamptz created_at
     }
     CATEGORIES {
         bigint id PK
@@ -196,6 +223,17 @@ Notas:
 - `search_vector` es columna generada (`to_tsvector('spanish', title || ' ' || excerpt || ' ' || body_html)`) con índice GIN. Búsqueda sin Elasticsearch.
 - `article_revisions` da historial y deshacer: barato de implementar, muy visible en una demo.
 - `article_bands` y `article_tags` son tablas puente M:N.
+- No hay biblioteca de medios: las portadas y sus variantes viven en `media_assets` y los
+  archivos en almacenamiento local (`StorageService`, con R2/S3 previsto para M5).
+- `articles.status` incluye `IN_REVIEW` (flujo borrador → revisión → publicado);
+  `scheduled_at` guarda la publicación programada, `submitted_at` el último envío a revisión y
+  `preview_token_hash` (único, SHA-256) + `preview_created_at` el enlace de previsualización.
+- `user_invitations` guarda solo el hash SHA-256 del token de invitación, con caducidad (72 h
+  por defecto), un solo uso (`accepted_at`) y revocación (`revoked_at`).
+- `audit_log` conserva la instantánea `actor_name` aunque se borre el usuario
+  (`actor_id` nullable, `on delete set null`).
+- El esquema completo son 18 tablas de dominio con migraciones Flyway `V1`–`V6`
+  (`V6__editorial_workflow.sql` añade el flujo editorial, invitaciones y auditoría).
 - Imágenes en object storage (Cloudflare R2); la BD solo guarda metadatos.
 
 ### 4.4 API (`/api/v1`)
@@ -229,34 +267,53 @@ el histórico queda disponible en `/api/v1/admin/releases`. La agenda excluye oc
 cancelados y archivados. El género de los lanzamientos se valida contra un catálogo cerrado
 de 16 géneros (`ReleaseGenre`), tanto al filtrar como al crear o editar desde el panel.
 
-**Redacción — implementado (M2 y perfiles con rol):**
+**Redacción — implementado (M2, perfiles con rol y sección 6):**
 
 | Método | Ruta | Auth | Descripción |
 |---|---|---|---|
 | POST | `/auth/login` | — | Access (JSON) + refresh (cookie HttpOnly) |
 | POST | `/auth/refresh` | cookie | Rota el refresh token |
 | POST | `/auth/logout` | cookie | Revoca |
-| GET | `/auth/me`, `/auth/password` | autenticado | Perfil actual y cambio de contraseña |
+| GET | `/auth/me` | autenticado | Perfil actual |
+| POST | `/auth/password` | autenticado | Cambio de contraseña y revocación de sesiones |
+| GET | `/auth/invitations/{token}` | — | Consulta pública de una invitación vigente |
+| POST | `/auth/invitations/accept` | — | Acepta la invitación, crea el `EDITOR` y devuelve sesión |
 | GET/POST | `/admin/articles…` | ADMIN / EDITOR | Listado y alta; el `EDITOR` solo lista sus propios artículos |
 | POST | `/admin/articles/preview` | ADMIN / EDITOR | Vista previa Markdown saneada |
 | GET/PUT | `/admin/articles/{id}` | ADMIN / EDITOR | Detalle y edición; el `EDITOR` solo edita sus propios borradores |
-| POST | `/admin/articles/{id}/publish`, `unpublish`, `archive`, `social-summary` | ADMIN | Publicar, despublicar, archivar y generar difusión |
+| POST | `/admin/articles/{id}/submit-review`, `return-to-draft` | ADMIN / EDITOR (`return-to-draft` solo ADMIN) | Enviar a revisión y devolver a borrador (limpia programación) |
+| POST/DELETE | `/admin/articles/{id}/schedule` | ADMIN | Programar publicación futura o cancelar la programación |
+| POST/DELETE | `/admin/articles/{id}/preview-link` | ADMIN / EDITOR | Crear/regenerar o revocar el enlace de previsualización (administrador o autor) |
+| POST | `/admin/articles/{id}/publish`, `unpublish`, `archive`, `social-summary` | ADMIN | Publicar (desde `DRAFT`/`IN_REVIEW`), despublicar, archivar y generar difusión; limpian programación |
 | DELETE | `/admin/articles/{id}` | ADMIN | Eliminar |
 | GET | `/admin/articles/{id}/revisions` | ADMIN / EDITOR | Historial (el `EDITOR`, solo de sus artículos) |
 | POST | `/admin/articles/{id}/revisions/{revisionId}/restore` | ADMIN / EDITOR | Restaurar versión (el `EDITOR`, solo en sus borradores) |
 | PUT/PATCH/DELETE | `/admin/articles/{id}/cover` | ADMIN / EDITOR | Portada: subir, metadatos y quitar; el `EDITOR`, solo en sus borradores |
+| GET | `/admin/dashboard` | ADMIN / EDITOR | Resumen editorial (contadores y hasta 5 por lista); el `EDITOR` limitado a sus artículos |
+| GET | `/admin/audit` | ADMIN | Registro de auditoría paginado |
 | GET | `/admin/categories` | ADMIN / EDITOR | Catálogo para el desplegable del editor |
 | POST/PUT/DELETE | `/admin/categories…` | ADMIN | Gestionar categorías |
 | GET/POST/PUT/DELETE | `/admin/bands…`, `/admin/tags…` | ADMIN | Gestionar bandas y etiquetas |
-| CRUD | `/admin/users…`, `/admin/users/{id}/password` | ADMIN | Perfiles de redactor: alta como `EDITOR`, edición de datos/estado, contraseña y borrado con guardas (`USER-001`…`USER-006`) |
+| GET/POST/DELETE | `/admin/users/invitations…` | ADMIN | Invitaciones de redactor: listar pendientes, crear (envío SMTP opcional o enlace manual) y revocar |
+| CRUD | `/admin/users…`, `/admin/users/{id}/password` | ADMIN | Perfiles de redactor: listado, edición de datos/estado, contraseña y borrado con guardas (`USER-001`…`USER-006`); el alta directa ya no existe |
 | CRUD / sync | `/admin/releases…`, `/admin/concerts…` | ADMIN | Radar de lanzamientos y agenda editorial |
 | GET | `/admin/press-contacts` | ADMIN | Contactos de prensa |
 
-La autorización por rol está en `SecurityConfig`: `GET /api/v1/admin/categories` y
-`/api/v1/admin/articles/**` admiten `ADMIN` y `EDITOR`, y el resto de `/api/v1/admin/**`
-exige `ADMIN`. Dentro de artículos, `AdminArticleService` aplica propiedad y estado: un
-`EDITOR` solo ve y edita sus propios borradores y consulta en solo lectura sus artículos
-publicados o archivados; publicar, despublicar, archivar, eliminar y difundir exige `ADMIN`.
+Endpoint público de previsualización, sin autenticación:
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| GET | `/preview/{token}` | `ArticleDetail` del artículo en cualquier estado; `Cache-Control: no-store` y `X-Robots-Tag: noindex, nofollow`; `404 PREV-001` si el token no existe o fue revocado |
+
+La autorización por rol está en `SecurityConfig`: `GET /api/v1/admin/categories`,
+`/api/v1/admin/articles/**` y `GET /api/v1/admin/dashboard` admiten `ADMIN` y `EDITOR`, y el
+resto de `/api/v1/admin/**` exige `ADMIN`. Dentro de artículos, `AdminArticleService` aplica
+propiedad y estado: un `EDITOR` solo ve y edita sus propios borradores y consulta en solo
+lectura sus artículos en revisión, publicados o archivados (en `IN_REVIEW` la edición
+responde `403 AUTH-003`); publicar, despublicar, archivar, programar, eliminar y difundir
+exige `ADMIN`. `ScheduledPublishingService.publishDue()` publica cada minuto
+(`PUBLISHING_CHECK_INTERVAL`, desactivable con `PUBLISHING_ENABLED`) los artículos con
+`scheduled_at` vencido, fijando `publishedAt = scheduledAt` y auditando como «Sistema».
 `JwtAuthenticationFilter` relee el usuario en cada petición, exige `ACTIVE` y toma el rol
 actual de la base de datos, de modo que desactivar o eliminar un perfil invalida su token al
 instante (`401 AUTH-004`).
@@ -296,11 +353,12 @@ web/src/app/
 │   └── format.ts
 ├── layout/           # header con buscador y navegación estática (Inicio · Noticias · Lanzamientos · Agenda), footer, esqueleto de carga
 ├── features/
-│   ├── admin/        # login, layout, artículos, editor, radar, agenda, contactos, users (redactores) y cuenta
+│   ├── admin/        # login, layout, dashboard, artículos, editor, radar, agenda, contactos, users (redactores), invitations, audit y cuenta
 │   ├── agenda/       # agenda pública + resolvers
 │   ├── articles/     # tarjeta, Noticias, detalle, resolvers
 │   ├── bands/        # ficha de banda + resolver
 │   ├── home/         # portada + resolver
+│   ├── preview/      # previsualización pública con token (/previsualizacion/:token)
 │   ├── releases/     # Lanzamientos: tabla, filtro de género, paginación y resolver
 │   ├── search/       # búsqueda + resolver
 │   ├── static/       # sobre, contacto, privacidad y aviso legal (prerender)
@@ -325,9 +383,12 @@ web/src/app/
 - `OnPush` en todos los componentes.
 - `authInterceptor` adjunta el `Bearer` solo a endpoints privados, refresca una vez si ha
   caducado y redirige al login si falla.
-- En el panel, `AuthService.isAdmin` decide la navegación (el `ADMIN` ve todo; el `EDITOR`
-  solo «Mis artículos» y «Cuenta») y `adminOnlyGuard` redirige a `/admin/articulos` si un
-  redactor intenta abrir `radar`, `agenda`, `contactos` o `redactores`.
+- En el panel, `AuthService.isAdmin` decide la navegación (el `ADMIN` ve Inicio, Artículos,
+  Radar, Agenda, Contactos, Redactores, Auditoría y Cuenta; el `EDITOR`, Inicio, Mis
+  artículos y Cuenta) y `adminOnlyGuard` redirige a `/admin/articulos` si un redactor intenta
+  abrir `radar`, `agenda`, `contactos`, `redactores` o `auditoria`. `/admin` es el resumen
+  editorial y destino por defecto tras el login; `/admin/invitar/:token` y
+  `/previsualizacion/:token` son páginas públicas (la segunda con `noIndex`).
 
 ### 5.2 SSR y SEO
 
@@ -363,8 +424,8 @@ web/src/app/
 - Editor **Markdown** en el admin con vista previa.
 - El backend renderiza a HTML (`commonmark-java`) y **sanea** (OWASP Java HTML Sanitizer) antes de guardar `body_html`.
 - El frontend muestra HTML ya renderizado: SSR rápido, sin librería de Markdown en el bundle.
-- Autoguardado cada 20 s → `article_revisions`.
-- Subida de imágenes: valida MIME real (no extensión), tamaño ≤ 10 MB, genera `thumb` (400 px) y `hero` (1200 px) en WebP.
+- Autoguardado a los 2,5 s de inactividad → `article_revisions`.
+- Subida de imágenes: valida MIME real (no extensión), tamaño ≤ 10 MB, genera `thumb` (480 px) y `hero` (1600 px) en WebP.
 
 ---
 
@@ -377,12 +438,22 @@ web/src/app/
   exige `ACTIVE`, por lo que desactivar o eliminar un perfil invalida el access token al
   instante (`401 AUTH-004`); desactivar o restablecer contraseña revoca los refresh tokens.
 - BCrypt (coste 12) para contraseñas.
+- Invitaciones de redactor: token aleatorio de 32 bytes guardado solo como SHA-256, 72 h de
+  validez, un solo uso, revocación y bloqueo pesimista al aceptar; el alta directa con
+  contraseña por parte del administrador ya no existe. El envío SMTP es opcional.
+- Enlaces de previsualización: token de 32 bytes con SHA-256 en BD, revocables, respuesta
+  pública con `Cache-Control: no-store` y `X-Robots-Tag: noindex, nofollow`, y página web
+  con `meta robots` `noindex,follow`.
+- Auditoría en `audit_log` de acciones de artículos, perfiles e invitaciones con instantánea
+  del actor; consulta solo `ADMIN`.
 - CORS cerrado a los orígenes configurados (`CORS_ALLOWED_ORIGINS` o `SITE_BASE_URL`), con credenciales y lista explícita; `*` prohibido.
 - CSRF desactivado: la autenticación viaja en `Authorization` y la cookie de refresco es `HttpOnly` y `SameSite=Lax`, así que no se envía en peticiones cruzadas.
 - Rate limiting en login y en escritura (`bucket4j`).
 - CSP, HSTS, `X-Content-Type-Options`, `Referrer-Policy`.
 - Secretos por entorno; `gitleaks` en CI.
 - Dependabot + GitHub Secret Scanning.
+- **Mejora futura (no implementada):** autenticación en dos pasos (2FA) para los perfiles de
+  redacción y administración.
 
 ---
 
@@ -421,11 +492,14 @@ El runbook completo está en [`06-produccion.md`](./06-produccion.md).
 |---|---|---|---|
 | **M0 Fundaciones** ✅ | Maven+Angular, Docker Compose, Flyway base, OpenAPI, CI, `/actuator/health` | 2–3 días | `docker compose up` deja el entorno listo; CI en verde en el primer push |
 | **M1 Lectura** ✅ | Entidades, migraciones, endpoints públicos, home/listado/detalle/búsqueda, seed | 2 semanas | Contenido de ejemplo navegable con datos reales y filtros |
-| **M2 Redacción** ✅ | Auth con roles y gestión de perfiles de redactor, CRUD, editor Markdown, portada por artículo, revisiones | 2 semanas | Publicar un artículo con su portada sin tocar la BD; un redactor solo redacta sus borradores |
+| **M2 Redacción** ✅ | Auth con roles, invitaciones de redactor, flujo borrador → revisión → publicado con programación, previsualización, auditoría y resumen editorial, CRUD, editor Markdown, portada por artículo, revisiones | 2 semanas | Publicar un artículo con su portada sin tocar la BD; un redactor solo redacta sus borradores y los envía a revisión |
 | **M3 SEO** ✅ | Sitemap, robots, RSS global, JSON-LD, prerender selectivo, 404/410 ya en M1 | 1 semana | Rich Results válidos; sitemap enviado a Search Console |
 | **M4 Calidad** ✅ | Testcontainers, cobertura, e2e Playwright, a11y AA, Lighthouse | 1 semana | Cobertura de servicios > 70 %, Lighthouse ≥ 90/95, 0 violaciones axe |
 | **M5 Producción** | VPS, dominio, TLS, backups, monitorización, RGPD | 1 semana | Infraestructura implementada y validada; falta el despliegue real con VPS/dominio y backup restaurado en producción |
-| **M6 Crecimiento** | Newsletter doble opt-in, más roles, comentarios, relacionadas | según demanda | — |
+| **M6 Crecimiento** | Newsletter doble opt-in, más roles, comentarios, relacionadas, 2FA | según demanda | — |
+
+Mejora futura de seguridad (no implementada): 2FA para los perfiles de redacción y
+administración.
 
 Total MVP: **~250–350 h**.
 

@@ -1,6 +1,6 @@
 # M1 — Lectura pública
 
-> Estado: actualizado el 2026-12-19. Este documento describe lo que hay construido, no lo
+> Estado: actualizado el 2026-12-23. Este documento describe lo que hay construido, no lo
 > que se planea.
 
 ## Alcance
@@ -235,8 +235,9 @@ comprueban en el e2e.
   slug, etiqueta y alias heredados, calendario ICS, CRUD editorial con histórico y
   validaciones, incluido género inválido `GEN-001`).
 - `PingControllerTest`: 1 test.
-- Frontend: 24 archivos, 91 tests unitarios (Noticias, Lanzamientos con desplegable de
-  género y tabla con tipo, portada, agenda y resto de páginas y servicios).
+- Frontend: 33 ficheros, 169 tests unitarios (Noticias, Lanzamientos con desplegable de
+  género y tabla con tipo, portada, agenda, resto de páginas y servicios, y las páginas de la
+  sección 6: resumen editorial, auditoría, invitaciones, previsualización y editor).
 
 Cubierto en M4: Testcontainers, e2e Playwright y auditoría a11y. Ver
 [`05-calidad.md`](./05-calidad.md).

@@ -1,6 +1,6 @@
 # M3 — SEO técnico y sindicación
 
-> Estado: actualizado el 2026-12-18. Este documento describe lo que hay construido, no lo
+> Estado: actualizado el 2026-12-23. Este documento describe lo que hay construido, no lo
 > que se planea.
 
 ## Alcance
@@ -17,6 +17,12 @@ externos:
   en build.
 - Agenda pública `/agenda` y sección Lanzamientos (`/lanzamientos`) incluidas en el sitemap.
 - Enlaces de descubrimiento del feed y del sitemap en el `<head>`.
+- Fuera de índice las páginas privadas de la sección 6: la previsualización con token
+  (`/previsualizacion/:token`, `noindex,follow`, con API `Cache-Control: no-store` y
+  `X-Robots-Tag: noindex, nofollow`) y la aceptación de invitaciones
+  (`/admin/invitar/:token`, `noindex,follow`). Ninguna entra en sitemap ni feed, y
+  `robots.txt` no cambia: sigue bloqueando solo `/admin` y `/api/` (bloquear
+  `/previsualizacion` impediría que los buscadores leyeran su `noindex`).
 
 Fuera de M3: envío automático a Search Console, feeds por banda o etiqueta, AMP, `hreflang`
 (el sitio es monolingüe) y despliegue en producción.
@@ -122,7 +128,9 @@ Los feeds por categoría desaparecieron de la API y de `FeedService`. Las URLs a
 - En artículos: `article:published_time`, `article:modified_time`, `article:section` y
   `author`.
 - `robots` con `index,follow` en contenido público y `noindex,follow` en búsqueda, agenda
-  filtrada, 404 y 410. Las páginas no indexables no publican canonical.
+  filtrada, 404, 410, previsualización con token (también en su estado de enlace no
+  disponible) y aceptación de invitaciones. Las páginas no indexables no publican
+  canonical.
 
 JSON-LD (varios scripts gestionados por `id`, sin duplicados):
 
@@ -153,8 +161,8 @@ en servidor por petición porque dependen de la API.
 | Ruta | Modo |
 |---|---|
 | `/sobre`, `/contacto`, `/privacidad`, `/aviso-legal` | `RenderMode.Prerender` |
-| `/admin/**` | `RenderMode.Client` |
-| Resto (incluidas `/agenda` y `/lanzamientos`) | `RenderMode.Server` |
+| `/admin/**` (incluida `/admin/invitar/:token`) | `RenderMode.Client` |
+| Resto (incluidas `/agenda`, `/lanzamientos` y `/previsualizacion/:token`) | `RenderMode.Server` |
 
 El prerender de las cuatro páginas ocurre en `npm run build`. Como no dependen de datos
 dinámicos y la navegación es estática (Inicio · Noticias · Lanzamientos · Agenda), el build
@@ -203,12 +211,16 @@ Backend: **11 tests** específicos de M3 (5 de `SitemapServiceTest`, 1 de `FeedS
   `hero`, `/lanzamientos`, sin `/categorias/` y ETag/304; `robots.txt`; feed global con
   HTML completo y `media:content`.
 
-Frontend: los 91 tests unitarios (24 ficheros) cubren las reglas de `SeoService` (canonical
+Frontend: los 169 tests unitarios (33 ficheros) cubren las reglas de `SeoService` (canonical
 con `?page=N`, `noindex` sin canonical, JSON-LD de artículo, migas e `ItemList`), la
 resolución de Noticias sin filtro de categoría, Lanzamientos (utilidades y catálogo de 16
-géneros, resolver y página con desplegable de género, columna de tipo, paginación y estados)
-y el enlace a `/feed.xml` en el pie. El build prerenderiza las cuatro rutas estáticas
-(`dist/the-blast-beast-web/browser/{sobre,contacto,privacidad,aviso-legal}/index.html`).
+géneros, resolver y página con desplegable de género, columna de tipo, paginación y estados),
+el enlace a `/feed.xml` en el pie, la página de previsualización y la aceptación de
+invitaciones (ambas con `noindex,follow` y sin canonical), el dashboard, auditoría y
+redactores. El build prerenderiza las cuatro rutas estáticas
+(`dist/the-blast-beast-web/browser/{sobre,contacto,privacidad,aviso-legal}/index.html`). La
+suite E2E (46 tests, 15 de ellos con axe WCAG 2.1 AA) incluye `/admin/invitar/no-existe` y
+`/previsualizacion/no-existe` entre las páginas públicas auditadas.
 
 Verificación en Docker a través de Caddy (`http://localhost:8088`):
 
@@ -240,6 +252,12 @@ Verificación en Docker a través de Caddy (`http://localhost:8088`):
 - Artículo: `NewsArticle`, `BreadcrumbList` Inicio → Noticias → titular, canonical y
   `og:image` con la variante `hero`.
 - Artículo inexistente: 404 real con `noindex`.
+- `/previsualizacion/:token`: `noindex,follow` sin canonical y aviso visible de que es una
+  previsualización privada; `GET /api/v1/preview/{token}` responde `Cache-Control: no-store`
+  y `X-Robots-Tag: noindex, nofollow`; un token inválido muestra «Enlace no disponible» con
+  `noindex,follow` y sin filtrar datos del artículo.
+- `/admin/invitar/:token`: `noindex,follow` sin canonical, fuera del sitemap, del feed y del
+  índice.
 
 ## Límites conocidos
 

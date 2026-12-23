@@ -1,8 +1,10 @@
 # M5 - Producción: VPS, TLS, backups, monitorización y RGPD
 
-> Estado: infraestructura implementada y validada en local el 2026-11-11. El despliegue
-> real queda pendiente de VPS, dominio/DNS, acceso SSH y datos legales del titular.
-> Este documento describe lo que hay construido y cómo operarlo, no un entorno ya publicado.
+> Estado: infraestructura implementada y validada en local (actualizado el 2026-12-23 con
+> la migración `V6`, las invitaciones por email con SMTP opcional y la publicación
+> programada). El despliegue real queda pendiente de VPS, dominio/DNS, acceso SSH, correo y
+> datos legales del titular. Este documento describe lo que hay construido y cómo operarlo,
+> no un entorno ya publicado.
 
 ## Alcance
 
@@ -166,6 +168,14 @@ y `progressive-death-metal`) a las 16 etiquetas y slugs canónicos del radar. En
 nueva sin lanzamientos no modifica filas; el género editorial se valida contra el mismo
 catálogo al crear o editar desde `/admin/radar`.
 
+`V6__editorial_workflow.sql` (sección 6) añade el estado `IN_REVIEW` y las columnas
+`submitted_at`, `scheduled_at`, `preview_token_hash` y `preview_created_at` a `articles`, y
+crea las tablas `user_invitations` y `audit_log`. Con ella el esquema queda en 18 tablas de
+dominio (`V1`–`V6`). No requiere datos previos: los artículos existentes conservan su estado
+y las invitaciones y la auditoría empiezan vacías. La publicación programada se activa por
+defecto (`PUBLISHING_ENABLED=true`) y revisa vencimientos cada minuto
+(`PUBLISHING_CHECK_INTERVAL=PT1M`); no necesita ningún dato inicial adicional.
+
 ## Secretos y configuración
 
 `.env.prod` se genera con `ops/generate-env.sh`, se crea con `umask 077` y permisos 600,
@@ -186,6 +196,11 @@ secretos reales.
 | `STORAGE_PUBLIC_BASE_URL` | sí | `https://<dominio>/media` |
 | `PRESS_CONTACTS_CSV_PATH` | no | Ruta del CSV dentro del contenedor; por defecto `/app/docs/contactos-prensa-e-imagenes.csv` |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | no | Bootstrap del primer ADMIN si no hay usuarios |
+| `INVITATION_TTL` | no | Validez de los enlaces de invitación; `PT72H` por defecto |
+| `PUBLISHING_ENABLED`, `PUBLISHING_CHECK_INTERVAL` | no | Publicación automática de artículos programados y frecuencia de comprobación; `true` y `PT1M` por defecto |
+| `MAIL_FROM` | no | Remitente de las invitaciones por correo; por defecto `no-reply@theblastbeast.com` |
+| `SPRING_MAIL_HOST`, `SPRING_MAIL_PORT`, `SPRING_MAIL_USERNAME`, `SPRING_MAIL_PASSWORD` | no | SMTP para enviar invitaciones por email (puerto 587 por defecto); vacío = entrega manual del enlace |
+| `SPRING_MAIL_SMTP_AUTH`, `SPRING_MAIL_SMTP_STARTTLS_ENABLE` | no | Autenticación y STARTTLS del SMTP; `true` por defecto |
 | `API_IMAGE_TAG`, `WEB_IMAGE_TAG` | no | `latest` o el SHA de cada repo; en producción, SHA |
 | `BACKUP_DIR`, `BACKUP_RETENTION_DAYS` | no | 14 días por defecto |
 | `BACKUP_AGE_RECIPIENT` | recomendado | Clave pública age para cifrar backups |
@@ -213,15 +228,35 @@ Rotación:
 - **Token de GHCR:** usa un PAT con `read:packages` y caducidad; no reutilices el token
   de publicación.
 
+### Invitaciones de redactor y SMTP
+
+- Los perfiles nuevos no se crean con contraseña desde el panel: el administrador invita
+  desde `/admin/redactores` y la persona invitada elige su contraseña en
+  `{SITE_BASE_URL}/admin/invitar/{token}`. El enlace caduca a las 72 h
+  (`INVITATION_TTL`), es de un solo uso y se puede revocar desde el panel.
+- El envío por email es opcional. Si `SPRING_MAIL_HOST` está definido, la API intenta
+  enviar la invitación por SMTP con remitente `MAIL_FROM`; si no hay SMTP o el envío falla,
+  la API responde `delivery: manual` con `invitationUrl`, el panel muestra el enlace con
+  botón de copiar y la creación de la invitación nunca falla por el correo. Para enviar de
+  verdad hay que configurar un proveedor SMTP (por ejemplo Brevo, en el plan gratuito de
+  300 correos/día) en `.env.prod`.
+- La contraseña de la persona invitada se valida con la misma política (12–200 caracteres)
+  y la aceptación crea un perfil `EDITOR` `ACTIVE`, inicia sesión y registra
+  `invitation.accept` en la auditoría.
+
 ### Cambio y restablecimiento de contraseña
 
 - El administrador puede cambiar su contraseña en `/admin/cuenta`. Se exige la actual, la
   nueva debe tener al menos 12 caracteres y se revocan todos los refrescos.
-- Si no puede entrar, `./ops/reset-admin-password.sh [email]` pide la nueva contraseña por
-  consola y ejecuta la API con el perfil `reset-password`. No envía correo, no abre el
-  puerto HTTP y termina al acabar. Requiere `.env.prod` y el stack desplegado.
+- Si un administrador no puede entrar, `./ops/reset-admin-password.sh [email]` pide la nueva
+  contraseña por consola y ejecuta la API con el perfil `reset-password`. No envía correo, no
+  abre el puerto HTTP y termina al acabar. Requiere `.env.prod` y el stack desplegado.
+- Un administrador puede restablecer la contraseña de un redactor desde `/admin/redactores`
+  (revoca sus sesiones) sin pasar por correo.
 - El login limita los fallos por IP y por IP + email. Al superar el límite responde `429`
   con `Retry-After`; el límite se guarda en memoria y se reinicia al reiniciar la API.
+- **Mejora futura (no implementada):** 2FA para los perfiles de redacción y administración.
+  Queda como siguiente paso de seguridad, fuera de esta entrega.
 
 La clave privada de age **no va al servidor**. Se guarda en el equipo del operador o en
 un gestor de secretos; sin ella los backups cifrados no se pueden restaurar.
