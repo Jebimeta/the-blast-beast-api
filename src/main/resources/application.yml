@@ -33,6 +33,15 @@ spring:
     multipart:
       max-file-size: 10MB
       max-request-size: 12MB
+  mail:
+    # Tiempos de espera SMTP en milisegundos. Solo se usan si hay
+    # `spring.mail.host` configurado; evitan que una invitación quede colgada.
+    properties:
+      mail:
+        smtp:
+          connectiontimeout: ${MAIL_SMTP_CONNECTION_TIMEOUT:5000}
+          timeout: ${MAIL_SMTP_TIMEOUT:10000}
+          writetimeout: ${MAIL_SMTP_WRITE_TIMEOUT:10000}
 
 server:
   port: ${PORT:8080}
@@ -50,6 +59,11 @@ management:
     web:
       exposure:
         include: health,info
+  health:
+    # El correo es opcional: un SMTP caído no debe marcar la API como DOWN ni
+    # bloquear el healthcheck del despliegue.
+    mail:
+      enabled: false
   endpoint:
     health:
       probes:
@@ -123,6 +137,7 @@ blastbeast:
     # `spring.mail.host` (p. ej. SPRING_MAIL_HOST); sin él se devuelve el
     # enlace para compartirlo manualmente.
     from: ${MAIL_FROM:no-reply@theblastbeast.com}
+    from-name: ${MAIL_FROM_NAME:The Blast Beast}
   ticketmaster:
     # La agenda permanece vacía hasta configurar la clave gratuita de
     # https://developer.ticketmaster.com/. Sin clave, la sincronización se omite.

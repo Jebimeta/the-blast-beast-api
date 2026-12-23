@@ -23,12 +23,14 @@ import com.theblastbeast.util.TokenUtils;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Invitaciones para incorporar redactores sin que el administrador tenga que
@@ -51,6 +53,7 @@ public class InvitationService {
     private final SiteProperties siteProperties;
     private final AuditService auditService;
     private final CurrentUserProvider currentUserProvider;
+    private final TransactionTemplate transactionTemplate;
 
     @Transactional(readOnly = true)
     public List<AdminInvitation> list() {
@@ -62,16 +65,43 @@ public class InvitationService {
                 .toList();
     }
 
-    @Transactional
+    /**
+     * La invitación se guarda y se confirma en su propia transacción antes de
+     * hablar con el servidor SMTP: un correo lento o caído no debe mantener
+     * abierta una conexión ni un bloqueo de base de datos. Si el envío falla,
+     * la invitación ya creada se devuelve en modo manual con su enlace.
+     */
     public InvitationCreatedResponse create(InvitationCreateRequest request) {
         log.debug("INIT - InvitationService -> create() - email={}", request.getEmail());
         String email = normalizeEmail(request.getEmail());
+        String displayName = request.getDisplayName().trim();
+
+        PendingInvitation pending = Objects.requireNonNull(
+                transactionTemplate.execute(status -> persistInvitation(email, displayName)),
+                "No se pudo crear la invitación");
+
+        String url = invitationUrl(pending.rawToken());
+        boolean sent = invitationMailer.sendInvitation(
+                email, displayName, url, pending.invitation().getExpiresAt());
+        InvitationCreatedResponse response = new InvitationCreatedResponse();
+        response.setInvitation(pending.view());
+        if (sent) {
+            response.setDelivery(InvitationDelivery.EMAIL);
+        } else {
+            response.setDelivery(InvitationDelivery.MANUAL);
+            response.setInvitationUrl(url);
+            log.info("Invitación manual para {}: {}", email, url);
+        }
+        log.info("END - InvitationService -> create() - id={}, delivery={}",
+                pending.invitation().getId(), response.getDelivery());
+        return response;
+    }
+
+    private PendingInvitation persistInvitation(String email, String displayName) {
         if (userRepository.existsByEmailIgnoreCase(email)) {
             throw new BusinessException(ErrorCode.USER_EMAIL_ALREADY_EXISTS);
         }
-        String displayName = request.getDisplayName().trim();
         OffsetDateTime now = OffsetDateTime.now();
-
         List<UserInvitation> previous = invitationRepository
                 .findByEmailIgnoreCaseAndAcceptedAtIsNullAndRevokedAtIsNull(email);
         for (UserInvitation pending : previous) {
@@ -90,22 +120,11 @@ public class InvitationService {
         invitationRepository.saveAndFlush(invitation);
         auditService.recordCurrent("invitation.create", "invitation", invitation.getId(),
                 "Invitación creada para " + email);
+        return new PendingInvitation(invitation, rawToken, toAdminInvitation(invitation));
+    }
 
-        String url = invitationUrl(rawToken);
-        boolean sent = invitationMailer.sendInvitation(
-                email, displayName, url, invitation.getExpiresAt());
-        InvitationCreatedResponse response = new InvitationCreatedResponse();
-        response.setInvitation(toAdminInvitation(invitation));
-        if (sent) {
-            response.setDelivery(InvitationDelivery.EMAIL);
-        } else {
-            response.setDelivery(InvitationDelivery.MANUAL);
-            response.setInvitationUrl(url);
-            log.info("Invitación manual para {}: {}", email, url);
-        }
-        log.info("END - InvitationService -> create() - id={}, delivery={}",
-                invitation.getId(), response.getDelivery());
-        return response;
+    private record PendingInvitation(
+            UserInvitation invitation, String rawToken, AdminInvitation view) {
     }
 
     @Transactional
