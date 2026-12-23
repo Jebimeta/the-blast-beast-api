@@ -163,10 +163,22 @@ Reglas y errores:
 - Al crear una invitación se revocan las pendientes previas del mismo correo. El listado
   administrativo solo muestra pendientes no caducadas.
 - El **envío por email es opcional**: `spring-boot-starter-mail` envía por SMTP solo si
-  existe `spring.mail.host` (por ejemplo `SPRING_MAIL_HOST`), con remitente `MAIL_FROM`. Si
-  no hay SMTP o falla el envío, la respuesta es `delivery: manual` con `invitationUrl` y el
-  enlace se registra en el log; la UI permite copiarlo. La creación nunca falla por un
-  problema de correo.
+  existe `spring.mail.host` (por ejemplo `SPRING_MAIL_HOST`). El correo va en
+  `multipart/alternative` con texto plano y HTML con la identidad de la marca (cabecera
+  `THE BLAST BEAST`, botón «Crear mi cuenta» y enlace de respaldo); nombre y URL se escapan
+  antes de entrar en el HTML. El remitente es `MAIL_FROM` con el nombre visible
+  `MAIL_FROM_NAME` (`The Blast Beast` por defecto), el asunto es «Invitación para escribir
+  en The Blast Beast» y la caducidad se muestra en `Europe/Madrid` con el sufijo «(hora de
+  Madrid)». Si el nombre viene vacío se usa un saludo genérico y si falta la caducidad se
+  omite la frase. Los timeouts SMTP se configuran con `MAIL_SMTP_CONNECTION_TIMEOUT`,
+  `MAIL_SMTP_TIMEOUT` y `MAIL_SMTP_WRITE_TIMEOUT`.
+- La invitación y su auditoría se guardan y confirman en su propia transacción antes de
+  hablar con el servidor SMTP: un correo lento o caído no retiene conexiones ni bloqueos de
+  base de datos. Si no hay SMTP o falla el envío, la respuesta es `delivery: manual` con
+  `invitationUrl` y el enlace se registra en el log; la UI permite copiarlo. La creación
+  nunca falla por un problema de correo. El health indicator de correo está desactivado
+  (`management.health.mail.enabled: false`): un SMTP opcional caído no marca
+  `/actuator/health` como `DOWN`.
 - Aceptar una invitación crea un `EDITOR` `ACTIVE` (nunca `ADMIN`), audita
   `invitation.accept` con el nuevo usuario como actor y devuelve sesión como el login.
 - Desactivar un perfil revoca todos sus refresh tokens; además su access token deja de
@@ -416,16 +428,21 @@ Detalles:
 
 ## Pruebas
 
-- Backend: 93 tests unitarios (20 suites) y 91 de integración con Testcontainers (16
-  suites). La sección 6 añade `EditorialWorkflowIT` (2 casos: borrador → revisión →
-  publicado, devolución a borrador, programación, cancelación y publicación automática de
-  vencidos), `PreviewAndAuditIT` (2 casos: creación/revocación/regeneración del enlace de
-  previsualización, acceso público con `no-store` y `noindex`, y registro de auditoría solo
-  para `ADMIN`) y `DashboardIT` (2 casos: contadores y listas del resumen editorial y
-  alcance limitado del redactor). `AdminUserIT` (6 casos) cubre ahora invitaciones: alta y
-  listado de pendientes, entrega manual sin SMTP, revocación, aceptación con creación de
-  perfil y sesión, validaciones y errores (`INV-*`), y `403` de un redactor. Se mantienen
-  `EditorRoleIT` (4 casos), `AdminArticleCoverIT` (8 casos) y `AdminArticleIT` (12 casos).
+- Backend: 100 tests unitarios (21 suites) y 93 de integración con Testcontainers (17
+  suites). El correo añade `InvitationMailerTest` (7 casos: sin SMTP, sin
+  `JavaMailSender`, HTML + texto con escape, horario de invierno y verano, remitente
+  personalizado y por defecto, saludo genérico sin caducidad y fallo SMTP) e
+  `InvitationEmailIT` (2 casos con `JavaMailSender` simulado: entrega `email` con enlace
+  válido para la invitación y fallback `manual` si el SMTP falla). La sección 6 añade
+  `EditorialWorkflowIT` (2 casos: borrador → revisión → publicado, devolución a borrador,
+  programación, cancelación y publicación automática de vencidos), `PreviewAndAuditIT` (2
+  casos: creación/revocación/regeneración del enlace de previsualización, acceso público
+  con `no-store` y `noindex`, y registro de auditoría solo para `ADMIN`) y `DashboardIT` (2
+  casos: contadores y listas del resumen editorial y alcance limitado del redactor).
+  `AdminUserIT` (6 casos) cubre ahora invitaciones: alta y listado de pendientes, entrega
+  manual sin SMTP, revocación, aceptación con creación de perfil y sesión, validaciones y
+  errores (`INV-*`), y `403` de un redactor. Se mantienen `EditorRoleIT` (4 casos),
+  `AdminArticleCoverIT` (8 casos) y `AdminArticleIT` (12 casos).
 - Frontend: 33 ficheros y 169 tests unitarios en verde (páginas públicas, Lanzamientos,
   redacción, flujo editorial del editor, dashboard, auditoría, invitaciones, contactos de
   prensa, agenda editorial, campo de chips `NameListInput`, `adminOnlyGuard`, página de
@@ -458,11 +475,18 @@ Cubierto en M4: Testcontainers, e2e Playwright y auditoría a11y. Ver
 - Caddy enruta `/media/*` a la API además de `/api/*` y `/actuator/*`.
 - Variables nuevas en Compose: `JWT_SECRET`, `AUTH_COOKIE_SECURE`, `AUTH_COOKIE_DOMAIN`,
   `STORAGE_PUBLIC_BASE_URL`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_DISPLAY_NAME`,
-  `INVITATION_TTL`, `PUBLISHING_ENABLED`, `PUBLISHING_CHECK_INTERVAL`, `MAIL_FROM` y las
-  opcionales de SMTP (`SPRING_MAIL_HOST`, `SPRING_MAIL_PORT`, `SPRING_MAIL_USERNAME`,
-  `SPRING_MAIL_PASSWORD`, `SPRING_MAIL_SMTP_AUTH`, `SPRING_MAIL_SMTP_STARTTLS_ENABLE`).
-  Sin `SPRING_MAIL_HOST` el envío de invitaciones es manual; `PUBLISHING_ENABLED=false`
-  desactiva la publicación automática programada.
+  `INVITATION_TTL`, `PUBLISHING_ENABLED`, `PUBLISHING_CHECK_INTERVAL`, `MAIL_FROM`,
+  `MAIL_FROM_NAME`, las opcionales de SMTP (`SPRING_MAIL_HOST`, `SPRING_MAIL_PORT`,
+  `SPRING_MAIL_USERNAME`, `SPRING_MAIL_PASSWORD`, `SPRING_MAIL_SMTP_AUTH`,
+  `SPRING_MAIL_SMTP_STARTTLS_ENABLE`) y los timeouts (`MAIL_SMTP_CONNECTION_TIMEOUT`,
+  `MAIL_SMTP_TIMEOUT`, `MAIL_SMTP_WRITE_TIMEOUT`). Sin `SPRING_MAIL_HOST` el envío de
+  invitaciones es manual; `PUBLISHING_ENABLED=false` desactiva la publicación automática
+  programada.
+- El compose de desarrollo incluye **Mailpit** (`axllent/mailpit:v1.35.1`; SMTP en
+  `mailpit:1025` y `localhost:1025`, UI en `http://localhost:8025`) para capturar los
+  correos sin salir a Internet. `.env.example` apunta la API a `mailpit:1025` sin auth ni
+  STARTTLS; sin `.env` o con `SPRING_MAIL_HOST=` vacío la entrega sigue siendo manual.
+  Mailpit no está en `docker-compose.prod.yml`.
 - `JWT_SECRET` es obligatorio en producción (mínimo 32 bytes). Los perfiles `dev`/`local`
   y el Compose por defecto usan una clave de desarrollo; nunca reutilices esa clave fuera
   de tu máquina.

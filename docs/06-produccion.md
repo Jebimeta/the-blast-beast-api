@@ -1,10 +1,11 @@
 # M5 - Producción: VPS, TLS, backups, monitorización y RGPD
 
 > Estado: infraestructura implementada y validada en local (actualizado el 2026-12-23 con
-> la migración `V6`, las invitaciones por email con SMTP opcional y la publicación
-> programada). El despliegue real queda pendiente de VPS, dominio/DNS, acceso SSH, correo y
-> datos legales del titular. Este documento describe lo que hay construido y cómo operarlo,
-> no un entorno ya publicado.
+> la migración `V6`, las invitaciones por email con SMTP opcional y HTML + texto, Mailpit
+> local y la publicación programada). El despliegue real y el envío real de correo quedan
+> pendientes de VPS, dominio/DNS, acceso SSH, proveedor SMTP con credenciales y datos
+> legales del titular. Este documento describe lo que hay construido y cómo operarlo, no un
+> entorno ya publicado.
 
 ## Alcance
 
@@ -22,6 +23,7 @@ monitorización con alertas, hardening del servidor y despliegue continuo por SS
 | Monitorización | `ops/healthcheck.sh` + timer cada 2 min | ejecución contra stack real |
 | Hardening | `ops/bootstrap-vps.sh` + UFW/fail2ban/SSH | documentado y validado por ShellCheck |
 | CD | `.github/workflows/deploy.yml` + `ops/deploy.sh` | validación en CI; deploy manual |
+| Correo saliente | Invitación HTML + texto por SMTP opcional; Mailpit en desarrollo | E2E local con Mailpit; envío real pendiente de proveedor y dominio |
 | RGPD/LSSI | página de privacidad actualizada + checklist | pendiente de datos del titular |
 
 Fuera de M5: newsletter pública, comentarios, CDN obligatoria y Search Console. La
@@ -198,9 +200,11 @@ secretos reales.
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | no | Bootstrap del primer ADMIN si no hay usuarios |
 | `INVITATION_TTL` | no | Validez de los enlaces de invitación; `PT72H` por defecto |
 | `PUBLISHING_ENABLED`, `PUBLISHING_CHECK_INTERVAL` | no | Publicación automática de artículos programados y frecuencia de comprobación; `true` y `PT1M` por defecto |
-| `MAIL_FROM` | no | Remitente de las invitaciones por correo; por defecto `no-reply@theblastbeast.com` |
+| `MAIL_FROM` | no | Dirección remitente de las invitaciones por correo; por defecto `no-reply@theblastbeast.com` |
+| `MAIL_FROM_NAME` | no | Nombre visible del remitente (`The Blast Beast` por defecto) |
 | `SPRING_MAIL_HOST`, `SPRING_MAIL_PORT`, `SPRING_MAIL_USERNAME`, `SPRING_MAIL_PASSWORD` | no | SMTP para enviar invitaciones por email (puerto 587 por defecto); vacío = entrega manual del enlace |
 | `SPRING_MAIL_SMTP_AUTH`, `SPRING_MAIL_SMTP_STARTTLS_ENABLE` | no | Autenticación y STARTTLS del SMTP; `true` por defecto |
+| `MAIL_SMTP_CONNECTION_TIMEOUT`, `MAIL_SMTP_TIMEOUT`, `MAIL_SMTP_WRITE_TIMEOUT` | no | Timeouts SMTP en milisegundos (conexión 5000, lectura 10000, escritura 10000) |
 | `API_IMAGE_TAG`, `WEB_IMAGE_TAG` | no | `latest` o el SHA de cada repo; en producción, SHA |
 | `BACKUP_DIR`, `BACKUP_RETENTION_DAYS` | no | 14 días por defecto |
 | `BACKUP_AGE_RECIPIENT` | recomendado | Clave pública age para cifrar backups |
@@ -228,21 +232,93 @@ Rotación:
 - **Token de GHCR:** usa un PAT con `read:packages` y caducidad; no reutilices el token
   de publicación.
 
-### Invitaciones de redactor y SMTP
+### Invitaciones de redactor y correo SMTP
 
 - Los perfiles nuevos no se crean con contraseña desde el panel: el administrador invita
   desde `/admin/redactores` y la persona invitada elige su contraseña en
   `{SITE_BASE_URL}/admin/invitar/{token}`. El enlace caduca a las 72 h
   (`INVITATION_TTL`), es de un solo uso y se puede revocar desde el panel.
-- El envío por email es opcional. Si `SPRING_MAIL_HOST` está definido, la API intenta
-  enviar la invitación por SMTP con remitente `MAIL_FROM`; si no hay SMTP o el envío falla,
-  la API responde `delivery: manual` con `invitationUrl`, el panel muestra el enlace con
-  botón de copiar y la creación de la invitación nunca falla por el correo. Para enviar de
-  verdad hay que configurar un proveedor SMTP (por ejemplo Brevo, en el plan gratuito de
-  300 correos/día) en `.env.prod`.
+- El envío por email es opcional. Si `SPRING_MAIL_HOST` está definido, la API envía por
+  SMTP un mensaje `multipart/alternative` con texto plano y HTML con la identidad de la
+  marca (cabecera `THE BLAST BEAST`, botón «Crear mi cuenta», enlace de respaldo y
+  preheader); nombre y URL se escapan antes de entrar en el HTML. El remitente es
+  `MAIL_FROM` con nombre visible `MAIL_FROM_NAME`, el asunto es «Invitación para escribir en
+  The Blast Beast» y la caducidad se muestra en `Europe/Madrid` con el sufijo «(hora de
+  Madrid)».
+- La invitación y su auditoría se guardan y confirman en su propia transacción antes de
+  hablar con SMTP; el envío se intenta después, fuera de la transacción, para no retener
+  conexiones ni bloqueos de base de datos. Los timeouts SMTP evitan peticiones colgadas:
+  `MAIL_SMTP_CONNECTION_TIMEOUT` (5000 ms), `MAIL_SMTP_TIMEOUT` (10000 ms) y
+  `MAIL_SMTP_WRITE_TIMEOUT` (10000 ms).
+- Si no hay SMTP o el envío falla, la API responde `delivery: manual` con `invitationUrl`,
+  el panel muestra el enlace con botón de copiar y la creación de la invitación nunca falla
+  por el correo. El health indicator de JavaMail está desactivado
+  (`management.health.mail.enabled: false`): un SMTP opcional caído no marca
+  `/actuator/health` como `DOWN` ni bloquea el healthcheck del despliegue.
 - La contraseña de la persona invitada se valida con la misma política (12–200 caracteres)
   y la aceptación crea un perfil `EDITOR` `ACTIVE`, inicia sesión y registra
   `invitation.accept` en la auditoría.
+
+#### Probar el correo en local con Mailpit
+
+- `docker-compose.yml` incluye `mailpit` (`axllent/mailpit:v1.35.1`), un buzón de pruebas
+  que no envía nada a Internet: SMTP en `mailpit:1025` (y `localhost:1025`), UI en
+  `http://localhost:8025`.
+- `.env.example` ya apunta la API a Mailpit (`SPRING_MAIL_HOST=mailpit`,
+  `SPRING_MAIL_PORT=1025`, `SPRING_MAIL_SMTP_AUTH=false`,
+  `SPRING_MAIL_SMTP_STARTTLS_ENABLE=false`). Con un `.env` creado desde la plantilla:
+  `docker compose up -d --build`, crea una invitación en `/admin/redactores` y abre
+  `http://localhost:8025` para ver el mensaje y abrir el enlace.
+- Sin `.env` o con `SPRING_MAIL_HOST=` vacío la entrega vuelve a ser manual y el panel
+  muestra `invitationUrl`. Mailpit solo existe en desarrollo: `docker-compose.prod.yml` no
+  lo incluye.
+
+#### Enviar correo real en producción (Brevo)
+
+Pasos con el plan gratuito de Brevo (300 correos/día); cualquier otro proveedor SMTP sirve
+cambiando host, puerto y credenciales.
+
+1. Crea la cuenta en <https://www.brevo.com> y verifica el correo de la cuenta.
+2. Autentica el dominio `theblastbeast.com` en **Senders, Domains & Dedicated IPs** y añade
+   en tu DNS los registros que muestre el panel (los valores exactos los da Brevo):
+   - **Brevo code**: TXT en el dominio para demostrar la propiedad.
+   - **DKIM**: CNAME o TXT que publica el panel (p. ej. `mail._domainkey`).
+   - **SPF**: si no tienes SPF, crea un único TXT `v=spf1 include:spf.brevo.com ~all`; si
+     ya existe, añade `include:spf.brevo.com` dentro de ese mismo registro (nunca dos SPF).
+   - **DMARC**: TXT `_dmarc` con `v=DMARC1; p=none; rua=mailto:dmarc@theblastbeast.com`
+     (empieza en `p=none`, revisa los informes y endurece a `quarantine`/`reject`).
+3. Espera a que Brevo marque el dominio como verificado (la propagación DNS puede tardar de
+   minutos a horas).
+4. En **SMTP & API → SMTP** copia el servidor (`smtp-relay.brevo.com`), el puerto `587`
+   (STARTTLS) y el login; genera una **clave SMTP** (no la clave API) que será la
+   contraseña.
+5. Rellena `.env.prod` (permisos 600, nunca en git):
+
+   ```dotenv
+   MAIL_FROM=no-reply@theblastbeast.com
+   MAIL_FROM_NAME=The Blast Beast
+   SPRING_MAIL_HOST=smtp-relay.brevo.com
+   SPRING_MAIL_PORT=587
+   SPRING_MAIL_USERNAME=<login-smtp>
+   SPRING_MAIL_PASSWORD=<clave-smtp>
+   SPRING_MAIL_SMTP_AUTH=true
+   SPRING_MAIL_SMTP_STARTTLS_ENABLE=true
+   MAIL_SMTP_CONNECTION_TIMEOUT=5000
+   MAIL_SMTP_TIMEOUT=10000
+   MAIL_SMTP_WRITE_TIMEOUT=10000
+   ```
+
+   `MAIL_FROM` debe ser una dirección del dominio verificado. Recrea la API con el
+   despliegue habitual (`./ops/deploy.sh ...`) y comprueba que arranca sano.
+6. Crea una invitación de prueba en `/admin/redactores`: debe responder `delivery: email` y
+   llegar el correo con el botón «Crear mi cuenta». En Gmail, «Mostrar original» debe dar
+   SPF, DKIM y DMARC en `PASS`. Prueba también el enlace de aceptación y borra el perfil de
+   prueba. Si algo falla, la API devuelve `delivery: manual` con el enlace y el motivo queda
+   en el log (`InvitationMailer`); `/actuator/health` sigue en `UP`.
+
+**Estado actual:** el envío SMTP real en producción está pendiente de proveedor, dominio
+verificado y credenciales; no hay secretos SMTP en el repositorio. En local el circuito está
+validado con Mailpit.
 
 ### Cambio y restablecimiento de contraseña
 

@@ -140,10 +140,16 @@ Flujo editorial, publicación programada y auditoría (sección 6):
   El enlace dura 72 h (`INVITATION_TTL`), es de un solo uso y solo se guarda su hash
   SHA-256. Errores: `INV-001` (inexistente), `INV-002` (caducada, `410`), `INV-003` (ya
   aceptada, `410`) e `INV-004` (revocada o cerrada, `409`).
-- **Envío por email opcional**: con `SPRING_MAIL_HOST` definido (y `MAIL_FROM`, usuario y
-  contraseña si el proveedor los pide) la API envía la invitación por SMTP; si no hay SMTP o
-  falla el envío, devuelve `delivery: manual` con la URL para compartirla a mano. La creación
-  de la invitación nunca falla por un problema de correo.
+- **Envío por email opcional**: con `SPRING_MAIL_HOST` definido (y `MAIL_FROM`,
+  `MAIL_FROM_NAME`, usuario y contraseña si el proveedor los pide) la API envía la invitación
+  por SMTP como `multipart/alternative`: texto plano y HTML con la identidad de la marca,
+  botón «Crear mi cuenta», enlace de respaldo y caducidad en hora de Madrid; nombre y URL se
+  escapan en el HTML. La invitación y su auditoría se confirman antes de llamar a SMTP, con
+  timeouts configurables (`MAIL_SMTP_CONNECTION_TIMEOUT`, `MAIL_SMTP_TIMEOUT`,
+  `MAIL_SMTP_WRITE_TIMEOUT`). Si no hay SMTP o falla el envío, devuelve `delivery: manual`
+  con la URL para compartirla a mano; la creación nunca falla por un problema de correo. El
+  health de correo está desactivado para que un SMTP caído no marque `/actuator/health`
+  como `DOWN`.
 - Gestión de perfiles (solo `ADMIN`): `GET /api/v1/admin/users`,
   `PUT/DELETE /api/v1/admin/users/{id}` y `POST /api/v1/admin/users/{id}/password`. `PUT` no
   cambia el rol. Errores: `USER-001` (perfil inexistente), `USER-002` (correo duplicado),
@@ -311,6 +317,12 @@ export DB_PASSWORD=blastbeast
 - Swagger UI: http://localhost:8080/swagger-ui.html
 - Health: http://localhost:8080/actuator/health
 
+Para probar el envío por SMTP en local sin salir a Internet, el `docker-compose.yml` de la
+raíz incluye **Mailpit** (UI en `http://localhost:8025`, SMTP en `mailpit:1025`); `.env.example`
+apunta la API a ese servicio con `SPRING_MAIL_HOST=mailpit`, puerto `1025`, sin auth ni
+STARTTLS. Sin SMTP o con `SPRING_MAIL_HOST=` vacío la invitación se entrega en modo manual
+(`invitationUrl`).
+
 Flyway aplica las migraciones `V1`–`V6` en el primer arranque: 18 tablas de dominio,
 `flyway_schema_history`, extensión `pg_trgm`, búsqueda full-text en español sobre
 `articles.search_vector`, las cuatro categorías base que usa el editor (`V4`), la
@@ -325,28 +337,32 @@ la sección 6 (`V6`: estado `IN_REVIEW`, `submitted_at`, `scheduled_at`,
 ./mvnw verify
 ```
 
-**Tests unitarios** (Surefire, sin base de datos): 93 tests con JUnit 5, AssertJ y Mockito
-sobre servicios, mappers y controladores (incluido `ReleaseGenreTest` con el catálogo de 16
-géneros, alias y validación).
+**Tests unitarios** (Surefire, sin base de datos): 100 tests en 21 suites con JUnit 5,
+AssertJ y Mockito sobre servicios, mappers y controladores (incluidos `ReleaseGenreTest` con
+el catálogo de 16 géneros, alias y validación e `InvitationMailerTest` con 7 casos de correo:
+sin SMTP, sin `JavaMailSender`, HTML + texto con escape, horario de invierno/verano,
+remitente personalizado y por defecto, saludo genérico sin caducidad y fallo SMTP).
 
-**Tests de integración** (Failsafe, PostgreSQL real): 91 tests en `src/test/java/com/theblastbeast/it`
-que arrancan un contenedor `postgres:17-alpine` con Testcontainers, aplican Flyway y prueban
-la API completa vía HTTP: lectura pública, autenticación y rotación de refrescos, cambio de
-contraseña y bloqueo por intentos, CRUD editorial con revisiones, taxonomía, medios con
-variantes WebP, invitaciones y perfiles de redacción (`AdminUserIT`, 6 tests: crear y listar
-invitaciones, entrega manual sin SMTP, revocación, aceptación con perfil `EDITOR` y sesión,
-validaciones y errores `INV-*`, filtros, actualización, desactivación con invalidación
-inmediata de sesión, restablecimiento de contraseña, guardas de borrado/desactivación y
-`403` de un redactor), límites del rol `EDITOR` (`EditorRoleIT`, 4 tests), flujo editorial y
-publicación programada (`EditorialWorkflowIT`, 2 tests), previsualización y auditoría
-(`PreviewAndAuditIT`, 2 tests), resumen editorial (`DashboardIT`, 2 tests), lanzamientos
-(listado público desde hoy con facetas, totales y paginación sobre los vigentes; filtros por
-slug y etiqueta, alias heredados y género editorial validado; el histórico sigue en el
-panel), agenda, resumen social y sitemap/robots/feed global.
+**Tests de integración** (Failsafe, PostgreSQL real): 93 tests en 17 suites en
+`src/test/java/com/theblastbeast/it` que arrancan un contenedor `postgres:17-alpine` con
+Testcontainers, aplican Flyway y prueban la API completa vía HTTP: lectura pública,
+autenticación y rotación de refrescos, cambio de contraseña y bloqueo por intentos, CRUD
+editorial con revisiones, taxonomía, medios con variantes WebP, invitaciones y perfiles de
+redacción (`AdminUserIT`, 6 tests: crear y listar invitaciones, entrega manual sin SMTP,
+revocación, aceptación con perfil `EDITOR` y sesión, validaciones y errores `INV-*`, filtros,
+actualización, desactivación con invalidación inmediata de sesión, restablecimiento de
+contraseña, guardas de borrado/desactivación y `403` de un redactor; `InvitationEmailIT`, 2
+tests con `JavaMailSender` simulado: entrega `email` con enlace válido para consultar la
+invitación y fallback `manual` si el SMTP falla), límites del rol `EDITOR` (`EditorRoleIT`, 4
+tests), flujo editorial y publicación programada (`EditorialWorkflowIT`, 2 tests),
+previsualización y auditoría (`PreviewAndAuditIT`, 2 tests), resumen editorial (`DashboardIT`,
+2 tests), lanzamientos (listado público desde hoy con facetas, totales y paginación sobre
+los vigentes; filtros por slug y etiqueta, alias heredados y género editorial validado; el
+histórico sigue en el panel), agenda, resumen social y sitemap/robots/feed global.
 
 **Cobertura** (JaCoCo): el build falla si la cobertura de líneas de
 `com.theblastbeast.service` baja del 70 %. El informe se genera en `target/site/jacoco/`.
-Cobertura actual: **93,5 % de líneas** (2114/2262) y 73,1 % de ramas (543/743). El paquete
+Cobertura actual: **94,2 % de líneas** (2183/2317) y 74,2 % de ramas (565/761). El paquete
 `com.theblastbeast.service.social` se mide aparte: 88,8 % de líneas y 54,9 % de ramas.
 
 > Los tests de integración necesitan Docker en marcha. En CI, `ubuntu-latest` ya lo incluye.
@@ -384,11 +400,13 @@ nativa para generar las variantes WebP. En Alpine caerían a PNG. Los medios se 
 | `INVITATION_TTL` | no | Validez de las invitaciones de redactor (`PT72H`) |
 | `PUBLISHING_ENABLED` | no | Publicación automática de artículos programados (`true`) |
 | `PUBLISHING_CHECK_INTERVAL` | no | Frecuencia de revisión de vencidos (`PT1M`) |
-| `MAIL_FROM` | no | Remitente de las invitaciones por correo (`no-reply@theblastbeast.com`) |
-| `SPRING_MAIL_HOST` | no | Servidor SMTP para invitaciones; vacío = entrega manual del enlace |
-| `SPRING_MAIL_PORT` | no | Puerto SMTP (`587` por defecto en `.env.example` y Compose) |
+| `MAIL_FROM` | no | Dirección remitente de las invitaciones por correo (`no-reply@theblastbeast.com`) |
+| `MAIL_FROM_NAME` | no | Nombre visible del remitente (`The Blast Beast`) |
+| `SPRING_MAIL_HOST` | no | Servidor SMTP para invitaciones; vacío = entrega manual del enlace; en local `mailpit` |
+| `SPRING_MAIL_PORT` | no | Puerto SMTP (`587` por defecto en `.env.example` y Compose; `1025` con Mailpit) |
 | `SPRING_MAIL_USERNAME` / `SPRING_MAIL_PASSWORD` | no | Credenciales SMTP si el proveedor las exige |
-| `SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH` / `SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE` | no | Autenticación y STARTTLS del SMTP (`true` por defecto) |
+| `SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH` / `SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE` | no | Autenticación y STARTTLS del SMTP (`true` por defecto; `false` con Mailpit) |
+| `MAIL_SMTP_CONNECTION_TIMEOUT` / `MAIL_SMTP_TIMEOUT` / `MAIL_SMTP_WRITE_TIMEOUT` | no | Timeouts SMTP en milisegundos (5000 / 10000 / 10000) |
 | `TICKETMASTER_ENABLED` | no | Activa la sincronización con Ticketmaster (`false`) |
 | `TICKETMASTER_API_KEY` | no | Clave gratuita; vacía = sincronización omitida |
 | `TICKETMASTER_CLASSIFICATION_NAMES` | no | Géneros de Ticketmaster (`Metal,Hard Rock`) |
@@ -416,7 +434,8 @@ nativa para generar las variantes WebP. En Alpine caerían a PNG. Los medios se 
 - [x] **M3** SEO: sitemap, robots, RSS, JSON-LD y prerender selectivo
 - [x] **M4** Calidad: Testcontainers, JaCoCo, Playwright, axe AA y Lighthouse
 - [ ] **M5** Producción: infraestructura, TLS, backups y monitorización implementados y
-  validados en local; falta el despliegue real (VPS, dominio, SSH, correo y datos legales)
+  validados en local; falta el despliegue real (VPS, dominio, SSH, proveedor SMTP con
+  dominio verificado y credenciales, y datos legales)
 
 Mejora futura de seguridad (no implementada): 2FA para los perfiles de redacción y
 administración.

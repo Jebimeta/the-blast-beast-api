@@ -2,7 +2,9 @@
 
 > Estado: actualizado el 2026-12-23; tests unitarios, integración y e2e verificados tras
 > cerrar la sección 6 (invitaciones por email, flujo borrador → revisión → publicado,
-> publicación programada, enlace de previsualización, auditoría y resumen editorial) y
+> publicación programada, enlace de previsualización, auditoría y resumen editorial),
+> completar el correo saliente (HTML + texto con identidad de marca, remitente con nombre,
+> timeouts SMTP, envío tras el commit y Mailpit local) y
 > mantener la portada sin artículos repetidos y sus bloques de próximos lanzamientos y
 > conciertos, la limpieza de datos de los e2e en `finally` (también si un test falla), el
 > responsive de Lanzamientos, la cinta de «Última hora», la navegación, el proyecto móvil de
@@ -22,7 +24,7 @@ en CI, así que una regresión rompe el build.
 
 | Pieza | Herramienta | Criterio |
 |---|---|---|
-| Integración backend | Testcontainers + Failsafe | PostgreSQL 17 real, 91 tests |
+| Integración backend | Testcontainers + Failsafe | PostgreSQL 17 real, 93 tests |
 | Cobertura | JaCoCo | Líneas de `com.theblastbeast.service` ≥ 70 % |
 | E2E | Playwright | 46 tests sobre el stack completo (42 escritorio + 4 móvil) |
 | Accesibilidad | `@axe-core/playwright` | WCAG 2.1 AA, 0 violaciones |
@@ -48,7 +50,7 @@ regression` y monitorización de producción. Eso pertenece a M5.
 - **Utilidades de siembra.** `seedUser`, `seedCategory`, `seedBand`, `seedTag`,
   `seedArticle`, `loginAsAdmin` y `refreshCookie` evitan repetir *setup* en cada test.
 
-Distribución de los 91 tests de integración:
+Distribución de los 93 tests de integración:
 
 | Clase | Tests | Qué cubre |
 |---|---|---|
@@ -59,6 +61,7 @@ Distribución de los 91 tests de integración:
 | `AdminTaxonomyIT` | 6 | Categorías, bandas y etiquetas |
 | `AdminArticleCoverIT` | 8 | Subida multipart, variantes WebP, reemplazo, metadatos, borrado conjunto y publicación con portada |
 | `AdminUserIT` | 6 | Invitaciones y perfiles de redacción: crear y listar invitaciones pendientes, entrega manual sin SMTP, revocación, aceptación con creación de perfil `EDITOR` y sesión, validaciones y errores (`INV-*`), `403` de un redactor en gestión de perfiles; perfiles: filtro, actualización, desactivación con invalidación inmediata del access token y del login, restablecimiento de contraseña con revocación de sesiones y guardas de borrado/desactivación |
+| `InvitationEmailIT` | 2 | Correo de invitaciones con `JavaMailSender` simulado: entrega `email` sin `invitationUrl`, asunto, remitente con nombre, HTML + texto, enlace del mensaje válido para consultar la invitación; fallo SMTP → `delivery: manual` con enlace, invitación pendiente listada y creación sin errores |
 | `EditorRoleIT` | 4 | Rol `EDITOR`: listado y detalle solo de artículos propios; edición de borrador propio con portada, revisiones y previsualización; `403` al publicar, despublicar, archivar, eliminar o difundir; el administrador ve y gestiona artículos de cualquier redactor |
 | `EditorialWorkflowIT` | 2 | Flujo borrador → revisión → publicado: envío a revisión con requisitos y estado inválido, solo lectura del redactor en revisión, devolución a borrador y limpieza de programación; programación, cancelación y publicación automática de vencidos (`article.publish_scheduled` como «Sistema») |
 | `PreviewAndAuditIT` | 2 | Enlace de previsualización: crear, regenerar, revocar y `PREV-001`; acceso público en cualquier estado con `Cache-Control: no-store` y `X-Robots-Tag: noindex, nofollow`; auditoría de acciones y `GET /api/v1/admin/audit` solo para `ADMIN` |
@@ -69,10 +72,10 @@ Distribución de los 91 tests de integración:
 | `SeoIT` | 3 | Sitemap (con `/lanzamientos` y sin `/categorias/*`), robots y feed global con HTML completo y ETag |
 | `ConcertImportIT` | 1 | Importación de eventos de Ticketmaster |
 
-Los unitarios (93, Surefire) siguen cubriendo la lógica pura de servicios (incluido
-`ReleaseGenreTest` con el catálogo de 16 géneros, alias y validación), mappers, controladores y
-propiedades con Mockito. `mvn clean verify` encadena ambas fases: Surefire en `test`,
-Failsafe en `verify`.
+Los unitarios (100, Surefire) siguen cubriendo la lógica pura de servicios (incluidos
+`ReleaseGenreTest` con el catálogo de 16 géneros, alias y validación e
+`InvitationMailerTest` con 7 casos de correo), mappers, controladores y propiedades con
+Mockito. `mvn clean verify` encadena ambas fases: Surefire en `test`, Failsafe en `verify`.
 
 ## Cobertura
 
@@ -91,11 +94,27 @@ donde una regla global se diluiría entre mappers y VOs generados.
 
 | Métrica (servicios) | Valor |
 |---|---|
-| Líneas | **2114 / 2262 = 93,5 %** |
-| Ramas | 543 / 743 = 73,1 % |
+| Líneas | **2183 / 2317 = 94,2 %** |
+| Ramas | 565 / 761 = 74,2 % |
 
 El informe HTML queda en `target/site/jacoco/index.html` y CI publica el `.exec`, el XML y
 los reportes de Surefire/Failsafe como artefactos.
+
+## Correo de invitaciones
+
+- `InvitationMailerTest` (7 casos unitarios) comprueba sin SMTP, sin `JavaMailSender`,
+  estructura `multipart/alternative` (texto plano y HTML), escape de nombre y URL, remitente
+  con nombre personalizado y por defecto, saludo genérico, caducidad en `Europe/Madrid`
+  (invierno y verano) y fallo SMTP.
+- `InvitationEmailIT` (2 casos de integración) usa `@MockitoBean JavaMailSender` y
+  `@TestPropertySource` para probar el cableado HTTP completo: entrega `email`, token del
+  correo válido en `/api/v1/auth/invitations/{token}`, y fallback `manual` con la invitación
+  pendiente cuando el SMTP lanza error.
+- El envío real de extremo a extremo se validó en local con **Mailpit**
+  (`http://localhost:8025`): invitación creada por API, correo capturado con remitente
+  `The Blast Beast <no-reply@theblastbeast.com>`, `multipart/alternative` UTF-8, enlace
+  aceptado como `EDITOR` y datos de prueba limpiados. El envío real en producción queda
+  pendiente de proveedor SMTP, dominio verificado y credenciales.
 
 ## E2E con Playwright
 
