@@ -177,20 +177,18 @@ ejecuciones (arranque en frío de SSR, JIT de la API, cachés vacías): la misma
 puede dar 0,73 y 0,97 seguidas. Con `numberOfRuns: 5` y `aggregationMethod: 'median'` el
 resultado no lo decide un pico puntual, pero una regresión real sigue suspendiendo.
 
-Mediana de la última ejecución local completa (2026-12-23, tras la sección 6: invitaciones,
-flujo editorial, auditoría, previsualización y resumen editorial):
+Mediana de la última ejecución local completa (2026-12-23, tras la sección 6 y el arreglo
+del CLS del CSS crítico; CLS 0,0000 en las 20 pasadas):
 
 | URL | Performance | A11y | Buenas prácticas | SEO |
 |---|---|---|---|---|
-| `/` | 0,93 | 1,00 | 1,00 | 1,00 |
-| `/articulos` | 0,96 | 1,00 | 1,00 | 1,00 |
-| `/articulos/metallica-anuncia-gira-europea-2027` | 0,90 | 1,00 | 1,00 | 1,00 |
+| `/` | 0,95 | 1,00 | 1,00 | 1,00 |
+| `/articulos` | 0,98 | 1,00 | 1,00 | 1,00 |
+| `/articulos/metallica-anuncia-gira-europea-2027` | 0,93 | 1,00 | 1,00 | 1,00 |
 | `/sobre` | 1,00 | 1,00 | 1,00 | 1,00 |
 
-La pasada local del 2026-12-23 superó todas las aserciones (la primera ejecución de ese día
-tuvo picos puntuales de TBT por contención de la máquina; la segunda, con la máquina en
-calma, dio los valores de la tabla) y la workflow Web reejecuta Lighthouse CI sobre el stack
-limpio tras cada cambio.
+La pasada local del 2026-12-23 superó todas las aserciones y la workflow Web reejecuta
+Lighthouse CI sobre el stack limpio tras cada cambio.
 
 ### Lo que costó llegar ahí
 
@@ -225,6 +223,18 @@ cargaran las categorías para pintar el menú y podía bloquear la hidratación 
 prerenderizadas como `/sobre`. Al simplificar la arquitectura se eliminó: el header se
 renderiza con la navegación estática (Inicio · Noticias · Lanzamientos · Agenda), el build
 no consulta la API y ningún inicializador bloquea la hidratación.
+
+**4. El CSS crítico inline provocaba un CLS de 0,231 en el detalle.** En CI, tres de cada
+cinco pasadas del detalle bajaban a 0,82–0,83 por un desplazamiento de 4 px de la sección del
+artículo. La causa era Beasties (el inliner de Angular 22.2.6, también en 0.5.7): su
+serializador escribe `;` tras cada regla `@property` (`};@property`), el navegador solo
+registra la primera y `--tw-border-style` de Tailwind 4 queda sin definir, así que los
+bordes `border-b`/`border` medían 0 px con el CSS crítico y 1 px al aplicarse la hoja
+completa asíncrona. `angular.json` fija `optimization.styles.inlineCritical: false` en
+producción (manteniendo la minificación): la hoja completa se sirve como stylesheet normal y
+render-blocking, desaparece la discrepancia entre árboles de estilos y el CLS queda en 0 en
+las 20 pasadas. Tampoco se emite el loader inline de Beasties, por lo que la CSP de Caddy ya
+no necesita su hash.
 
 ### Nota sobre Chrome en Windows
 

@@ -437,9 +437,10 @@ Detalles:
   revisión, programación/cancelación, devolución, publicación y solo lectura; CRUD de
   artículos y lanzamientos; filtros; contactos; agenda), 19 públicos y 4 móviles. Cero
   violaciones axe WCAG 2.1 AA y sin scroll horizontal a 390/412 px en las páginas nuevas.
-- Lighthouse (móvil, 5 pasadas, mediana del 2026-12-23): rendimiento 0,93 en portada, 0,96
-  en Noticias, 0,90 en detalle y 1,00 en Sobre; accesibilidad, buenas prácticas y SEO 1,00
-  en las cuatro URLs.
+- Lighthouse (móvil, 5 pasadas, mediana del 2026-12-23, tras desactivar el CSS crítico
+  inline que provocaba CLS en el detalle): rendimiento 0,95 en portada, 0,98 en Noticias,
+  0,93 en detalle y 1,00 en Sobre; accesibilidad, buenas prácticas y SEO 1,00 en las cuatro
+  URLs y CLS 0,0000 en las 20 pasadas.
 - Verificación manual en navegador: login, restauración de sesión, guard, CRUD de
   artículos y clasificación manual, subida y reemplazo de portada con variantes, borrado
   conjunto, revisiones, 404/410 públicos, logout, flujo de roles con invitación y

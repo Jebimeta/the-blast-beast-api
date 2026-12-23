@@ -269,8 +269,9 @@ un gestor de secretos; sin ella los backups cifrados no se pueden restaurar.
 - Redirección 301 de `www.<dominio>` al apex.
 - HSTS (`max-age=31536000; includeSubDomains`), `X-Content-Type-Options`,
   `Referrer-Policy`, `Permissions-Policy`, COOP, CORP y CSP.
-- CSP estricta: `default-src 'self'`, `script-src 'self'` + hash del loader de CSS
-  crítico de Beasties, `style-src 'self' 'unsafe-inline'` (Angular inyecta estilos),
+- CSP estricta: `default-src 'self'`, `script-src 'self'` (sin scripts inline: la
+  hidratación incremental y el CSS crítico inline de Beasties están desactivados en el
+  build), `style-src 'self' 'unsafe-inline'` (Angular inyecta estilos),
   `img-src 'self' data: blob:`, `connect-src 'self'`.
 - `upgrade-insecure-requests` solo en producción. El Caddyfile local mantiene las mismas
   cabeceras sin esa directiva porque sirve por HTTP.
@@ -281,16 +282,15 @@ un gestor de secretos; sin ella los backups cifrados no se pueden restaurar.
 - Logs JSON a stdout, rotados por Docker.
 
 El build de Angular desactiva la hidratación incremental (`withNoIncrementalHydration()`)
-porque la app no usa `@defer` y así evita los scripts inline de event replay. Si en el
-futuro se activan bloques `@defer`, habrá que añadir nonce o hash a la CSP. El hash actual
-del loader de Beasties es:
-
-```
-sha256-LMY6wYoFV9I4wWzxaq1N/dTpl4iurQktw706UCHK3vM=
-```
-
-Si Angular cambia ese script, el navegador muestra el hash nuevo en el error de CSP y hay
-que actualizarlo en `infra/Caddyfile` y `infra/Caddyfile.prod`.
+porque la app no usa `@defer` y así evita los scripts inline de event replay. También
+desactiva el CSS crítico inline (`optimization.styles.inlineCritical: false` en
+`angular.json`): Beasties (0.5.4, también 0.5.7) serializa mal las reglas `@property` de
+Tailwind 4 y el CSS crítico omitía los bordes hasta la llegada de la hoja completa,
+provocando un CLS de 0,231 en el detalle. La hoja completa se sirve como stylesheet normal y
+render-blocking, con CLS 0, y no se emite el loader inline de Beasties, así que
+`script-src 'self'` basta y no hay hash que mantener en `infra/Caddyfile` ni en
+`infra/Caddyfile.prod`. Si en el futuro se activan bloques `@defer` o se reactiva
+`inlineCritical`, habrá que añadir a la CSP los hashes o nonces correspondientes.
 
 Verificación:
 
