@@ -9,6 +9,8 @@ spring:
 blastbeast:
   auth:
     secret: ${JWT_SECRET:dev-only-secret-change-me-please-32-chars-min}
+  two-factor:
+    encryption-key: ${TOTP_ENCRYPTION_KEY:dev-only-totp-key-change-me-32-chars-min}
 
 logging:
   level:

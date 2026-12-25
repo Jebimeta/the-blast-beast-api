@@ -28,6 +28,7 @@
         <html-sanitizer.version>20240325.1</html-sanitizer.version>
         <thumbnailator.version>0.4.20</thumbnailator.version>
         <webp-imageio.version>0.1.6</webp-imageio.version>
+        <zxing.version>3.5.3</zxing.version>
         <jacoco.version>0.8.16</jacoco.version>
     </properties>
 
@@ -109,6 +110,13 @@
             <artifactId>jjwt-jackson</artifactId>
             <version>${jjwt.version}</version>
             <scope>runtime</scope>
+        </dependency>
+
+        <!-- Códigos QR para la configuración de 2FA (TOTP) -->
+        <dependency>
+            <groupId>com.google.zxing</groupId>
+            <artifactId>core</artifactId>
+            <version>${zxing.version}</version>
         </dependency>
 
         <!-- Markdown y saneado HTML -->

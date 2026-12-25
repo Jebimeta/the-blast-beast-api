@@ -62,11 +62,17 @@ Autenticación JWT stateless con refresco en cookie `HttpOnly`:
 
 | Método | Ruta | Descripción |
 |---|---|---|
-| POST | `/api/v1/auth/login` | Email + contraseña; access token en el body y refresco en cookie |
+| POST | `/api/v1/auth/login` | Email + contraseña; sin 2FA devuelve `AuthResponse` (access token en el body y refresco en cookie); con 2FA devuelve `LoginResponse` con `twoFactorRequired: true`, `challengeToken` y `challengeExpiresIn` |
+| POST | `/api/v1/auth/login/2fa` | `{challengeToken, code}` con un código TOTP o de recuperación; completa el login y emite `AuthResponse` con la cookie de refresco |
 | POST | `/api/v1/auth/refresh` | Rota el refresco y emite un access token nuevo |
 | POST | `/api/v1/auth/logout` | Revoca el refresco y borra la cookie |
 | GET | `/api/v1/auth/me` | Usuario autenticado |
 | POST | `/api/v1/auth/password` | Cambia la contraseña del usuario autenticado y revoca sus sesiones |
+| GET | `/api/v1/auth/2fa` | Estado 2FA (`TwoFactorStatus`: `enabled`, `pendingSetup`, `recoveryCodesRemaining`) |
+| POST | `/api/v1/auth/2fa/setup` | `{password}`: genera un secreto TOTP pendiente y devuelve `{secret, otpauthUri, qrDataUrl}` |
+| POST | `/api/v1/auth/2fa/enable` | `{code}`: verifica el código TOTP, activa 2FA y devuelve los códigos de recuperación en claro una sola vez |
+| POST | `/api/v1/auth/2fa/disable` | `{password, code}`: desactiva 2FA tras confirmar la contraseña y un código TOTP o de recuperación |
+| POST | `/api/v1/auth/2fa/recovery-codes` | `{password, code}`: regenera los códigos de recuperación y los devuelve en claro una sola vez |
 | GET | `/api/v1/auth/invitations/{token}` | Invitación vigente: correo, nombre y caducidad |
 | POST | `/api/v1/auth/invitations/accept` | `{token, password}`: crea el perfil `EDITOR` `ACTIVE`, devuelve `AuthResponse`, fija la cookie de refresco y audita `invitation.accept` |
 | GET | `/api/v1/preview/{token}` | Previsualización pública de un artículo en cualquier estado (`Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`); `404 PREV-001` si el token no existe o fue revocado |
@@ -116,14 +122,65 @@ Flujo editorial, publicación programada y auditoría (sección 6):
 - El refresh token es opaco, se guarda hasheado y rota en cada uso. La reutilización de un
   token revocado invalida toda su familia.
 - El login limita los fallos por IP y por IP + email (`AUTH_LOGIN_*`). Al superar el
-  límite responde `429` con `Retry-After`.
-- La contraseña se cambia en `/admin/cuenta`. Si se pierde el acceso, el script
-  `ops/reset-admin-password.sh` del repo de despliegue la restablece sin correo.
+  límite responde `429` con `Retry-After`. Los fallos de códigos 2FA tienen su propio bucket
+  por cuenta (`2fa:<email>`), independiente de la IP y del paso 1.
+- La contraseña y la verificación en dos pasos se gestionan en `/admin/cuenta`. Si se pierde
+  el acceso, el script `ops/reset-admin-password.sh` del repo de despliegue restablece la
+  contraseña sin correo y limpia también 2FA.
 - Las imágenes se guardan en disco tras `StorageService` y se generan variantes WebP
   `thumb` (480 px) y `hero` (1600 px). La API pública expone `cover.variants` y el
   frontend elige la adecuada.
 - Markdown: commonmark + tablas GFM + autolinks, saneado con la lista blanca de OWASP.
 - Cada actualización guarda una revisión restaurable.
+
+### Verificación en dos pasos (2FA)
+
+- **TOTP estándar (RFC 6238)**: HMAC-SHA1, 6 dígitos, periodo de 30 s y ventana de ±1 paso;
+  compatible con **Ente Auth** y cualquier autenticador TOTP (sin integración específica con
+  Ente). El alta se hace desde la cuenta: `POST /api/v1/auth/2fa/setup` con la contraseña
+  actual genera un secreto pendiente y devuelve `secret` (Base32 para introducir a mano),
+  `otpauthUri` y `qrDataUrl`; `POST /api/v1/auth/2fa/enable` verifica el primer código y
+  activa 2FA; `GET /api/v1/auth/2fa` expone el estado (`enabled`, `pendingSetup`,
+  `recoveryCodesRemaining`).
+- **Códigos de recuperación**: 10 por defecto (`TWO_FACTOR_RECOVERY_CODE_COUNT`), alfabeto
+  sin caracteres ambiguos (`ABCDEFGHJKMNPQRSTUVWXYZ23456789`), formato `XXXXX-XXXXX`, de un
+  solo uso y guardados como HMAC-SHA256 en `user_recovery_codes` (`used_at`). Se devuelven en
+  claro una sola vez al activar o al regenerar (`POST /api/v1/auth/2fa/recovery-codes`); el
+  código de recuperación se normaliza sin guiones ni espacios y en mayúsculas.
+- **Login en dos pasos**: `POST /api/v1/auth/login` valida las credenciales; si la cuenta
+  tiene 2FA devuelve `LoginResponse` con `twoFactorRequired: true`, `challengeToken` y
+  `challengeExpiresIn` (reto JWT de 5 minutos, `TWO_FACTOR_CHALLENGE_TTL`, `purpose: "2fa"`,
+  distinto de un access token) sin emitir sesión ni cookie. `POST /api/v1/auth/login/2fa`
+  recibe `{challengeToken, code}` y emite `AuthResponse` con la cookie de refresco. El campo
+  `code` admite espacios o guiones: si al quitar separadores son 6 dígitos se valida como
+  TOTP; si no, como código de recuperación. Un código TOTP ya consumido se rechaza
+  (`users.totp_last_used_step` es monótono) y un código de recuperación queda marcado como
+  usado.
+- **Desactivación y regeneración**: `POST /api/v1/auth/2fa/disable` y
+  `POST /api/v1/auth/2fa/recovery-codes` reciben `{password, code}` (contraseña actual y un
+  código TOTP o de recuperación).
+- **Errores**: `AUTH-010` (reto inválido o caducado, `401`), `AUTH-011` (código incorrecto,
+  `400`), `AUTH-012` (2FA ya activada, `409`), `AUTH-013` (2FA no activada, `409`),
+  `AUTH-014` (setup no iniciado, `400`), `AUTH-006` (cuenta desactivada, `403`) y `AUTH-007`
+  (contraseña actual incorrecta, `400`).
+- **Límite de intentos**: los fallos de códigos 2FA usan un bucket separado por cuenta
+  (`2fa:<email>`, independiente de la IP) con la misma ventana y límite que el login
+  (`AUTH_LOGIN_WINDOW`, `AUTH_LOGIN_MAX_ATTEMPTS`). Un login de contraseña correcto no lo
+  reinicia; solo se limpia al completar 2FA. Al superarlo responde `429 AUTH-009` con
+  `Retry-After`. El estado vive en memoria por instancia.
+- **Cifrado**: `users.totp_secret` se guarda cifrado con AES-256-GCM y los códigos de
+  recuperación como HMAC-SHA256, ambos derivados de `TOTP_ENCRYPTION_KEY` (mínimo 32
+  caracteres; obligatoria en producción y generada por `ops/generate-env.sh`; en `dev`/`local`
+  hay una clave de desarrollo si la variable está vacía). La restricción
+  `chk_users_totp_consistency` impide `totp_enabled = true` sin secreto.
+- **Reset por administrador y emergencia**: `POST
+  /api/v1/admin/users/{id}/two-factor/reset` (`ADMIN`) limpia el secreto y los códigos de
+  recuperación, es idempotente, no permite actuar sobre el propio perfil (`USER-003`), no
+  cambia la contraseña ni revoca sesiones y audita `user.two-factor.reset`. El reset de
+  emergencia de contraseña (`ops/reset-admin-password.sh` / perfil `reset-password`) limpia
+  también 2FA antes de guardar la contraseña nueva.
+- **Auditoría**: `two-factor.enable`, `two-factor.disable`, `two-factor.recovery_codes` y
+  `user.two-factor.reset`. El secreto y los códigos nunca se escriben en la auditoría.
 
 ### Perfiles, roles e invitaciones
 
@@ -151,14 +208,17 @@ Flujo editorial, publicación programada y auditoría (sección 6):
   health de correo está desactivado para que un SMTP caído no marque `/actuator/health`
   como `DOWN`.
 - Gestión de perfiles (solo `ADMIN`): `GET /api/v1/admin/users`,
-  `PUT/DELETE /api/v1/admin/users/{id}` y `POST /api/v1/admin/users/{id}/password`. `PUT` no
-  cambia el rol. Errores: `USER-001` (perfil inexistente), `USER-002` (correo duplicado),
-  `USER-003` (acción sobre el propio perfil), `USER-004` (administrador protegido),
-  `USER-005` (perfil con artículos o revisiones) y `USER-006` (último administrador activo).
+  `PUT/DELETE /api/v1/admin/users/{id}`, `POST /api/v1/admin/users/{id}/password` y
+  `POST /api/v1/admin/users/{id}/two-factor/reset`. `AdminUser` incluye
+  `twoFactorEnabled`; el reset de 2FA responde `204`, es idempotente, no permite el propio
+  perfil (`USER-003`), no cambia la contraseña ni revoca sesiones y audita
+  `user.two-factor.reset`. `PUT` no cambia el rol. Errores: `USER-001` (perfil inexistente),
+  `USER-002` (correo duplicado), `USER-003` (acción sobre el propio perfil), `USER-004`
+  (administrador protegido), `USER-005` (perfil con artículos o revisiones) y `USER-006`
+  (último administrador activo).
 - `JwtAuthenticationFilter` relee el usuario en cada petición y exige `ACTIVE`: desactivar
   o eliminar un perfil invalida su access token al instante (`401 AUTH-004`). Desactivar o
   restablecer la contraseña revoca además los refresh tokens.
-- Mejora futura no implementada: autenticación en dos pasos (2FA).
 
 Detalle completo en [M2 — Redacción](./docs/03-redaccion.md).
 
@@ -299,7 +359,9 @@ redaccion@theblastbeast.com / Redaccion2026!
 ```
 
 Es un perfil `ADMIN`; los redactores (`EDITOR`) se invitan desde `/admin/redactores` y
-aceptan el enlace en `/admin/invitar/{token}` eligiendo su contraseña.
+aceptan el enlace en `/admin/invitar/{token}` eligiendo su contraseña. El admin del seed
+arranca sin 2FA: se activa en `/admin/cuenta` y puede restablecerse desde `/admin/redactores`
+con otro administrador o con `POST /api/v1/admin/users/{id}/two-factor/reset`.
 
 En producción, si la tabla de usuarios está vacía, la API crea un ADMIN con
 `ADMIN_EMAIL` y `ADMIN_PASSWORD`.
@@ -323,13 +385,15 @@ apunta la API a ese servicio con `SPRING_MAIL_HOST=mailpit`, puerto `1025`, sin 
 STARTTLS. Sin SMTP o con `SPRING_MAIL_HOST=` vacío la invitación se entrega en modo manual
 (`invitationUrl`).
 
-Flyway aplica las migraciones `V1`–`V6` en el primer arranque: 18 tablas de dominio,
+Flyway aplica las migraciones `V1`–`V7` en el primer arranque: 19 tablas de dominio,
 `flyway_schema_history`, extensión `pg_trgm`, búsqueda full-text en español sobre
 `articles.search_vector`, las cuatro categorías base que usa el editor (`V4`), la
-normalización idempotente del catálogo de géneros del radar (`V5`) y el flujo editorial de
+normalización idempotente del catálogo de géneros del radar (`V5`), el flujo editorial de
 la sección 6 (`V6`: estado `IN_REVIEW`, `submitted_at`, `scheduled_at`,
-`preview_token_hash`, `preview_created_at`, `user_invitations` y `audit_log`). No hay
-`ddl-auto: update`.
+`preview_token_hash`, `preview_created_at`, `user_invitations` y `audit_log`) y la
+verificación en dos pasos (`V7`: `users.totp_secret`, `users.totp_enabled`,
+`users.totp_last_used_step`, restricción `chk_users_totp_consistency` y tabla
+`user_recovery_codes`). No hay `ddl-auto: update`.
 
 ## Tests
 
@@ -337,16 +401,24 @@ la sección 6 (`V6`: estado `IN_REVIEW`, `submitted_at`, `scheduled_at`,
 ./mvnw verify
 ```
 
-**Tests unitarios** (Surefire, sin base de datos): 100 tests en 21 suites con JUnit 5,
+**Tests unitarios** (Surefire, sin base de datos): 140 tests en 26 suites con JUnit 5,
 AssertJ y Mockito sobre servicios, mappers y controladores (incluidos `ReleaseGenreTest` con
-el catálogo de 16 géneros, alias y validación e `InvitationMailerTest` con 7 casos de correo:
+el catálogo de 16 géneros, alias y validación; `InvitationMailerTest` con 7 casos de correo:
 sin SMTP, sin `JavaMailSender`, HTML + texto con escape, horario de invierno/verano,
-remitente personalizado y por defecto, saludo genérico sin caducidad y fallo SMTP).
+remitente personalizado y por defecto, saludo genérico sin caducidad y fallo SMTP; y los
+unitarios de 2FA: `TotpGeneratorTest` con vectores RFC 6238, Base32, ventana de tolerancia y
+formato, `TwoFactorCryptoTest` con AES-256-GCM y HMAC-SHA256, `TwoFactorServiceTest`,
+`QrCodeGeneratorTest`, y las ampliaciones de `JwtServiceTest`, `LoginRateLimiterTest`,
+`AuthenticationServiceTest` y `PasswordResetServiceTest`).
 
-**Tests de integración** (Failsafe, PostgreSQL real): 93 tests en 17 suites en
+**Tests de integración** (Failsafe, PostgreSQL real): 103 tests en 18 suites en
 `src/test/java/com/theblastbeast/it` que arrancan un contenedor `postgres:17-alpine` con
 Testcontainers, aplican Flyway y prueban la API completa vía HTTP: lectura pública,
-autenticación y rotación de refrescos, cambio de contraseña y bloqueo por intentos, CRUD
+autenticación y rotación de refrescos, cambio de contraseña y bloqueo por intentos, 2FA
+(`TwoFactorIT`, 10 tests: alta con QR y clave manual, validaciones, login en dos pasos con
+TOTP, código de recuperación de un solo uso, rate limit separado `2fa:<email>`, validaciones
+del login 2FA, desactivación, regeneración de códigos y desactivación con recuperación, reset
+de 2FA por administrador y limpieza de 2FA con el reset de emergencia de contraseña), CRUD
 editorial con revisiones, taxonomía, medios con variantes WebP, invitaciones y perfiles de
 redacción (`AdminUserIT`, 6 tests: crear y listar invitaciones, entrega manual sin SMTP,
 revocación, aceptación con perfil `EDITOR` y sesión, validaciones y errores `INV-*`, filtros,
@@ -362,8 +434,9 @@ histórico sigue en el panel), agenda, resumen social y sitemap/robots/feed glob
 
 **Cobertura** (JaCoCo): el build falla si la cobertura de líneas de
 `com.theblastbeast.service` baja del 70 %. El informe se genera en `target/site/jacoco/`.
-Cobertura actual: **94,2 % de líneas** (2183/2317) y 74,2 % de ramas (565/761). El paquete
-`com.theblastbeast.service.social` se mide aparte: 88,8 % de líneas y 54,9 % de ramas.
+Cobertura actual: **94,5 % de líneas** (2352/2488) y 75,3 % de ramas (621/825). El paquete
+`com.theblastbeast.service.social` se mide aparte: 88,8 % de líneas (150/169) y 54,9 % de
+ramas (56/102).
 
 > Los tests de integración necesitan Docker en marcha. En CI, `ubuntu-latest` ya lo incluye.
 > Un único contenedor `postgres:17-alpine` se reutiliza durante toda la ejecución; entre
@@ -394,6 +467,10 @@ nativa para generar las variantes WebP. En Alpine caerían a PNG. Los medios se 
 | `JWT_ACCESS_TTL` / `JWT_REFRESH_TTL` | no | Duraciones ISO-8601 (`PT15M`, `P30D`) |
 | `AUTH_COOKIE_SECURE` | no | `true` con HTTPS para la cookie de refresco |
 | `AUTH_COOKIE_DOMAIN` | no | Dominio de la cookie (vacío = mismo host) |
+| `AUTH_LOGIN_WINDOW` / `AUTH_LOGIN_MAX_ATTEMPTS` / `AUTH_LOGIN_MAX_ATTEMPTS_PER_IP` | no | Límite de intentos de login y de códigos 2FA (`PT15M`, `5`, `20`) |
+| `TOTP_ENCRYPTION_KEY` | sí en producción | Clave para cifrar secretos TOTP y hashear códigos de recuperación (mínimo 32 caracteres); en `dev`/`local` hay una clave de desarrollo si está vacía |
+| `TWO_FACTOR_CHALLENGE_TTL` | no | Validez del reto entre contraseña y código 2FA (`PT5M`) |
+| `TWO_FACTOR_RECOVERY_CODE_COUNT` | no | Número de códigos de recuperación generados (`10`, entre 4 y 20) |
 | `STORAGE_LOCAL_ROOT` | no | Directorio de medios (`./data/media` por defecto) |
 | `STORAGE_PUBLIC_BASE_URL` | sí | URL pública de medios (`https://dominio/media`) |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | no | Bootstrap del primer ADMIN si no hay usuarios |
@@ -421,7 +498,7 @@ nativa para generar las variantes WebP. En Alpine caerían a PNG. Los medios se 
 - [Auditoría de los repos de referencia](./docs/00-auditoria-repos.md)
 - [Arquitectura, modelo de datos, API y roadmap](./docs/01-arquitectura.md)
 - [M1 — Lectura pública: endpoints, seed y SEO](./docs/02-lectura-publica.md)
-- [M2 — Redacción: auth, invitaciones, flujo editorial, previsualización, auditoría, panel, CRUD, medios y revisiones](./docs/03-redaccion.md)
+- [M2 — Redacción: auth, 2FA, invitaciones, flujo editorial, previsualización, auditoría, panel, CRUD, medios y revisiones](./docs/03-redaccion.md)
 - [M3 — SEO técnico: sitemap, robots, RSS, JSON-LD y prerender selectivo](./docs/04-seo.md)
 - [M4 — Calidad: Testcontainers, cobertura, e2e, accesibilidad y rendimiento](./docs/05-calidad.md)
 - [M5 — Producción: VPS, TLS, backups, monitorización y RGPD](./docs/06-produccion.md)
@@ -430,15 +507,12 @@ nativa para generar las variantes WebP. En Alpine caerían a PNG. Los medios se 
 
 - [x] **M0** Fundaciones: contrato, Flyway, seguridad base, ProblemDetail, Docker, CI
 - [x] **M1** Lectura pública: artículos, categorías, bandas, búsqueda full-text, seed
-- [x] **M2** Redacción: JWT con refresh en cookie HttpOnly, perfiles con rol (`ADMIN`/`EDITOR`), invitaciones por email, flujo borrador → revisión → publicado con programación, previsualización, auditoría, resumen editorial, CRUD, medios, revisiones y difusión en redes
+- [x] **M2** Redacción: JWT con refresh en cookie HttpOnly, perfiles con rol (`ADMIN`/`EDITOR`), autenticación en dos pasos (2FA) TOTP compatible con Ente Auth, invitaciones por email, flujo borrador → revisión → publicado con programación, previsualización, auditoría, resumen editorial, CRUD, medios, revisiones y difusión en redes
 - [x] **M3** SEO: sitemap, robots, RSS, JSON-LD y prerender selectivo
 - [x] **M4** Calidad: Testcontainers, JaCoCo, Playwright, axe AA y Lighthouse
 - [ ] **M5** Producción: infraestructura, TLS, backups y monitorización implementados y
   validados en local; falta el despliegue real (VPS, dominio, SSH, proveedor SMTP con
   dominio verificado y credenciales, y datos legales)
-
-Mejora futura de seguridad (no implementada): 2FA para los perfiles de redacción y
-administración.
 
 En producción la API se ejecuta con `SPRING_PROFILES_ACTIVE=prod`, sin seed, con
 `ddl-auto: validate`, Flyway activo y springdoc desactivado. El stack completo, los

@@ -37,10 +37,11 @@ public class AuthenticationService {
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final AuthProperties authProperties;
+    private final TwoFactorService twoFactorService;
     private final SecureRandom secureRandom = new SecureRandom();
 
     @Transactional
-    public AuthSession login(String email, String password) {
+    public LoginResult login(String email, String password) {
         log.debug("INIT - AuthenticationService -> login() - email={}", email);
         User user = userRepository.findByEmailIgnoreCase(email.trim())
                 .orElseThrow(() -> new BusinessException(ErrorCode.INVALID_CREDENTIALS));
@@ -52,8 +53,42 @@ public class AuthenticationService {
             throw new BusinessException(ErrorCode.USER_DISABLED);
         }
 
+        if (user.isTotpEnabled()) {
+            String challengeToken = jwtService.generateTwoFactorChallengeToken(user);
+            log.info("END - AuthenticationService -> login() - user={}, 2FA requerido", user.getId());
+            return LoginResult.twoFactorRequired(
+                    challengeToken, jwtService.twoFactorChallengeTtlSeconds());
+        }
+
         AuthSession session = issue(user);
         log.info("END - AuthenticationService -> login() - user={}", user.getId());
+        return LoginResult.authenticated(session);
+    }
+
+    public JwtService.TwoFactorChallenge parseTwoFactorChallenge(String challengeToken) {
+        return jwtService.parseTwoFactorChallenge(challengeToken)
+                .orElseThrow(() -> new BusinessException(ErrorCode.TWO_FACTOR_CHALLENGE_INVALID));
+    }
+
+    @Transactional
+    public AuthSession loginTwoFactor(String challengeToken, String code) {
+        log.debug("INIT - AuthenticationService -> loginTwoFactor()");
+        JwtService.TwoFactorChallenge challenge = parseTwoFactorChallenge(challengeToken);
+        User user = userRepository.findByIdForUpdate(challenge.userId())
+                .orElseThrow(() -> new BusinessException(ErrorCode.TWO_FACTOR_CHALLENGE_INVALID));
+        if (!user.getEmail().equalsIgnoreCase(challenge.email())) {
+            throw new BusinessException(ErrorCode.TWO_FACTOR_CHALLENGE_INVALID);
+        }
+        if (!user.isActive()) {
+            throw new BusinessException(ErrorCode.USER_DISABLED);
+        }
+        if (!user.isTotpEnabled()) {
+            throw new BusinessException(ErrorCode.TWO_FACTOR_CHALLENGE_INVALID);
+        }
+
+        twoFactorService.verifyForLogin(user, code);
+        AuthSession session = issue(user);
+        log.info("END - AuthenticationService -> loginTwoFactor() - user={}", user.getId());
         return session;
     }
 
@@ -179,5 +214,20 @@ public class AuthenticationService {
     }
 
     public record AuthSession(String accessToken, long expiresIn, String refreshToken, User user) {
+    }
+
+    public record LoginResult(AuthSession session, String challengeToken, long challengeExpiresIn) {
+
+        public boolean isTwoFactorRequired() {
+            return challengeToken != null;
+        }
+
+        public static LoginResult authenticated(AuthSession session) {
+            return new LoginResult(session, null, 0);
+        }
+
+        public static LoginResult twoFactorRequired(String challengeToken, long challengeExpiresIn) {
+            return new LoginResult(null, challengeToken, challengeExpiresIn);
+        }
     }
 }

@@ -64,6 +64,12 @@ public class AdminUserController implements AdminUsersApiDelegate {
     }
 
     @Override
+    public ResponseEntity<Void> resetAdminUserTwoFactor(Long id) {
+        adminUserService.resetTwoFactor(id);
+        return ResponseEntity.noContent().build();
+    }
+
+    @Override
     public ResponseEntity<Void> deleteAdminUser(Long id) {
         adminUserService.delete(id);
         return ResponseEntity.noContent().build();

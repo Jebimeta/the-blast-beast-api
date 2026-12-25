@@ -55,6 +55,9 @@ class AuthenticationServiceTest {
     @Mock
     private JwtService jwtService;
 
+    @Mock
+    private TwoFactorService twoFactorService;
+
     private AuthenticationService authenticationService;
 
     private User user;
@@ -62,7 +65,8 @@ class AuthenticationServiceTest {
     @BeforeEach
     void setUp() {
         authenticationService = new AuthenticationService(
-                userRepository, refreshTokenRepository, passwordEncoder, jwtService, PROPERTIES);
+                userRepository, refreshTokenRepository, passwordEncoder, jwtService, PROPERTIES,
+                twoFactorService);
 
         user = new User();
         user.setId(7L);
@@ -105,9 +109,11 @@ class AuthenticationServiceTest {
         when(jwtService.generateAccessToken(user)).thenReturn("access-token");
         when(jwtService.accessTokenTtlSeconds()).thenReturn(900L);
 
-        AuthenticationService.AuthSession session =
+        AuthenticationService.LoginResult result =
                 authenticationService.login(user.getEmail(), "secreta");
 
+        assertThat(result.isTwoFactorRequired()).isFalse();
+        AuthenticationService.AuthSession session = result.session();
         assertThat(session.accessToken()).isEqualTo("access-token");
         assertThat(session.expiresIn()).isEqualTo(900L);
         assertThat(session.refreshToken()).isNotBlank();
@@ -118,6 +124,98 @@ class AuthenticationServiceTest {
         assertThat(stored.getTokenHash()).hasSize(64).isNotEqualTo(session.refreshToken());
         assertThat(stored.getExpiresAt()).isAfter(OffsetDateTime.now());
         assertThat(stored.isRevoked()).isFalse();
+    }
+
+    @Test
+    @DisplayName("login con 2FA activado devuelve un reto sin emitir sesión")
+    void loginConDosFactoresDevuelveReto() {
+        user.setTotpEnabled(true);
+        when(userRepository.findByEmailIgnoreCase(user.getEmail())).thenReturn(Optional.of(user));
+        when(passwordEncoder.matches("secreta", user.getPasswordHash())).thenReturn(true);
+        when(jwtService.generateTwoFactorChallengeToken(user)).thenReturn("reto-2fa");
+        when(jwtService.twoFactorChallengeTtlSeconds()).thenReturn(300L);
+
+        AuthenticationService.LoginResult result =
+                authenticationService.login(user.getEmail(), "secreta");
+
+        assertThat(result.isTwoFactorRequired()).isTrue();
+        assertThat(result.challengeToken()).isEqualTo("reto-2fa");
+        assertThat(result.challengeExpiresIn()).isEqualTo(300L);
+        assertThat(result.session()).isNull();
+        verify(refreshTokenRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("login/2fa rechaza un reto inválido o manipulado")
+    void loginDosFactoresRechazaRetoInvalido() {
+        when(jwtService.parseTwoFactorChallenge("reto-malo")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> authenticationService.loginTwoFactor("reto-malo", "123456"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        ex -> assertThat(ex.getErrorCode())
+                                .isEqualTo(ErrorCode.TWO_FACTOR_CHALLENGE_INVALID));
+
+        verify(userRepository, never()).findByIdForUpdate(any());
+        verify(twoFactorService, never()).verifyForLogin(any(), any());
+    }
+
+    @Test
+    @DisplayName("login/2fa rechaza cuentas desactivadas o sin 2FA")
+    void loginDosFactoresValidaEstadoDeLaCuenta() {
+        when(jwtService.parseTwoFactorChallenge("reto"))
+                .thenReturn(Optional.of(new JwtService.TwoFactorChallenge(user.getId(), user.getEmail())));
+        when(userRepository.findByIdForUpdate(user.getId())).thenReturn(Optional.of(user));
+        user.setTotpEnabled(true);
+        user.setStatus(UserStatus.DISABLED);
+
+        assertThatThrownBy(() -> authenticationService.loginTwoFactor("reto", "123456"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.USER_DISABLED));
+
+        user.setStatus(UserStatus.ACTIVE);
+        user.setTotpEnabled(false);
+        assertThatThrownBy(() -> authenticationService.loginTwoFactor("reto", "123456"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        ex -> assertThat(ex.getErrorCode())
+                                .isEqualTo(ErrorCode.TWO_FACTOR_CHALLENGE_INVALID));
+
+        verify(refreshTokenRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("login/2fa verifica el código y emite la sesión")
+    void loginDosFactoresEmiteSesion() {
+        user.setTotpEnabled(true);
+        when(jwtService.parseTwoFactorChallenge("reto"))
+                .thenReturn(Optional.of(new JwtService.TwoFactorChallenge(user.getId(), user.getEmail())));
+        when(userRepository.findByIdForUpdate(user.getId())).thenReturn(Optional.of(user));
+        when(jwtService.generateAccessToken(user)).thenReturn("access-token");
+        when(jwtService.accessTokenTtlSeconds()).thenReturn(900L);
+
+        AuthenticationService.AuthSession session =
+                authenticationService.loginTwoFactor("reto", "123456");
+
+        assertThat(session.accessToken()).isEqualTo("access-token");
+        assertThat(session.refreshToken()).isNotBlank();
+        verify(twoFactorService).verifyForLogin(user, "123456");
+        verify(refreshTokenRepository).save(any(RefreshToken.class));
+    }
+
+    @Test
+    @DisplayName("login/2fa propaga el código incorrecto sin emitir sesión")
+    void loginDosFactoresPropagaCodigoIncorrecto() {
+        user.setTotpEnabled(true);
+        when(jwtService.parseTwoFactorChallenge("reto"))
+                .thenReturn(Optional.of(new JwtService.TwoFactorChallenge(user.getId(), user.getEmail())));
+        when(userRepository.findByIdForUpdate(user.getId())).thenReturn(Optional.of(user));
+        org.mockito.Mockito.doThrow(new BusinessException(ErrorCode.TWO_FACTOR_CODE_INVALID))
+                .when(twoFactorService).verifyForLogin(user, "000000");
+
+        assertThatThrownBy(() -> authenticationService.loginTwoFactor("reto", "000000"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.TWO_FACTOR_CODE_INVALID));
+
+        verify(refreshTokenRepository, never()).save(any());
     }
 
     @Test

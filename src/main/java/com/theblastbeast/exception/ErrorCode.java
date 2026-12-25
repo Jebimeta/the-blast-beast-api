@@ -43,6 +43,15 @@ public enum ErrorCode {
     CURRENT_PASSWORD_INVALID(HttpStatus.BAD_REQUEST, "AUTH-007", "La contraseña actual no es correcta"),
     PASSWORD_REUSE(HttpStatus.BAD_REQUEST, "AUTH-008", "La nueva contraseña debe ser distinta"),
     TOO_MANY_ATTEMPTS(HttpStatus.TOO_MANY_REQUESTS, "AUTH-009", "Demasiados intentos de inicio de sesión"),
+    TWO_FACTOR_CHALLENGE_INVALID(HttpStatus.UNAUTHORIZED, "AUTH-010",
+            "El reto de verificación no es válido o ha caducado"),
+    TWO_FACTOR_CODE_INVALID(HttpStatus.BAD_REQUEST, "AUTH-011", "Código de verificación incorrecto"),
+    TWO_FACTOR_ALREADY_ENABLED(HttpStatus.CONFLICT, "AUTH-012",
+            "La autenticación en dos pasos ya está activada"),
+    TWO_FACTOR_NOT_ENABLED(HttpStatus.CONFLICT, "AUTH-013",
+            "La autenticación en dos pasos no está activada"),
+    TWO_FACTOR_SETUP_NOT_STARTED(HttpStatus.BAD_REQUEST, "AUTH-014",
+            "Primero debes iniciar la configuración en dos pasos"),
 
     // Agenda
     CONCERT_NOT_FOUND(HttpStatus.NOT_FOUND, "CON-001", "Concierto no encontrado"),

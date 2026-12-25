@@ -21,6 +21,10 @@ import org.springframework.stereotype.Component;
  * responde {@code 429} con {@code Retry-After}. Un login correcto limpia ambos
  * contadores.
  *
+ * <p>Los fallos del segundo paso (código TOTP o de recuperación) se cuentan en
+ * un bucket separado por cuenta ({@code 2fa:<email>}) para que un intento
+ * correcto de contraseña no los reinicie. Solo se limpia al completar 2FA.
+ *
  * <p>Es un límite por instancia: con una sola instancia de la API es suficiente.
  * Si algún día se escala horizontalmente, habrá que compartir el estado (por
  * ejemplo, en Redis) o limitar en el proxy.
@@ -34,6 +38,7 @@ public class LoginRateLimiter {
     private final Clock clock;
     private final Map<String, Deque<Instant>> failuresByIp = new ConcurrentHashMap<>();
     private final Map<String, Deque<Instant>> failuresByIpAndEmail = new ConcurrentHashMap<>();
+    private final Map<String, Deque<Instant>> twoFactorFailures = new ConcurrentHashMap<>();
 
     public LoginRateLimiter(AuthProperties properties, Clock clock) {
         this.properties = properties;
@@ -62,16 +67,39 @@ public class LoginRateLimiter {
         evictIfNeeded(now);
     }
 
-    /** Un login correcto limpia los fallos de esa IP y de esa cuenta. */
+    /** Un login correcto limpia los fallos de esa IP y de esa cuenta (paso 1). */
     public void reset(String ip, String email) {
         failuresByIp.remove(ipKey(ip));
         failuresByIpAndEmail.remove(accountKey(ip, email));
+    }
+
+    /** Lanza {@link RateLimitException} si la cuenta agotó los intentos de 2FA. */
+    public void checkTwoFactor(String email) {
+        Instant now = clock.instant();
+        long retryAfter = retryAfter(twoFactorFailures.get(twoFactorKey(email)), now,
+                properties.loginWindow(), properties.loginMaxAttempts());
+        if (retryAfter > 0) {
+            throw new RateLimitException(ErrorCode.TOO_MANY_ATTEMPTS, retryAfter);
+        }
+    }
+
+    /** Registra un código 2FA incorrecto en el bucket separado de la cuenta. */
+    public void recordTwoFactorFailure(String email) {
+        Instant now = clock.instant();
+        record(twoFactorFailures, twoFactorKey(email), now);
+        evictIfNeeded(now);
+    }
+
+    /** Un login 2FA correcto limpia los fallos del segundo paso. */
+    public void resetTwoFactor(String email) {
+        twoFactorFailures.remove(twoFactorKey(email));
     }
 
     /** Solo para tests y herramientas de mantenimiento. */
     public void clear() {
         failuresByIp.clear();
         failuresByIpAndEmail.clear();
+        twoFactorFailures.clear();
     }
 
     private long retryAfter(Deque<Instant> attempts, Instant now, Duration window,
@@ -110,16 +138,22 @@ public class LoginRateLimiter {
      * vacía todo (el límite es una defensa, no un registro histórico).
      */
     private void evictIfNeeded(Instant now) {
-        if (failuresByIp.size() + failuresByIpAndEmail.size() <= MAX_TRACKED_KEYS) {
+        if (trackedKeys() <= MAX_TRACKED_KEYS) {
             return;
         }
         Instant threshold = now.minus(properties.loginWindow());
         failuresByIp.entrySet().removeIf(entry -> isEmptyAfterPrune(entry.getValue(), threshold));
         failuresByIpAndEmail.entrySet()
                 .removeIf(entry -> isEmptyAfterPrune(entry.getValue(), threshold));
-        if (failuresByIp.size() + failuresByIpAndEmail.size() > MAX_TRACKED_KEYS) {
+        twoFactorFailures.entrySet()
+                .removeIf(entry -> isEmptyAfterPrune(entry.getValue(), threshold));
+        if (trackedKeys() > MAX_TRACKED_KEYS) {
             clear();
         }
+    }
+
+    private int trackedKeys() {
+        return failuresByIp.size() + failuresByIpAndEmail.size() + twoFactorFailures.size();
     }
 
     private boolean isEmptyAfterPrune(Deque<Instant> attempts, Instant threshold) {
@@ -136,6 +170,14 @@ public class LoginRateLimiter {
     }
 
     private String accountKey(String ip, String email) {
-        return ipKey(ip) + "|" + (email == null ? "" : email.trim().toLowerCase(Locale.ROOT));
+        return ipKey(ip) + "|" + normalizeEmail(email);
+    }
+
+    private String twoFactorKey(String email) {
+        return "2fa:" + normalizeEmail(email);
+    }
+
+    private String normalizeEmail(String email) {
+        return email == null ? "" : email.trim().toLowerCase(Locale.ROOT);
     }
 }

@@ -1,19 +1,20 @@
 # M4 — Calidad: integración real, e2e, accesibilidad y rendimiento
 
-> Estado: actualizado el 2026-12-23; tests unitarios, integración y e2e verificados tras
-> cerrar la sección 6 (invitaciones por email, flujo borrador → revisión → publicado,
-> publicación programada, enlace de previsualización, auditoría y resumen editorial),
-> completar el correo saliente (HTML + texto con identidad de marca, remitente con nombre,
-> timeouts SMTP, envío tras el commit y Mailpit local) y
-> mantener la portada sin artículos repetidos y sus bloques de próximos lanzamientos y
-> conciertos, la limpieza de datos de los e2e en `finally` (también si un test falla), el
-> responsive de Lanzamientos, la cinta de «Última hora», la navegación, el proyecto móvil de
-> Playwright y la prioridad 4 (tiempo de lectura, etiquetas clicables y compartir en el
-> detalle). Se mantienen los perfiles con rol (`ADMIN`/`EDITOR`), la gestión de redactores
-> por invitación y los límites de redacción por rol, además del esqueleto de carga y
-> Lanzamientos acotado a los vigentes. La última pasada local de Lighthouse (2026-12-23)
-> superó todos los umbrales; las cifras detalladas son de esa ejecución. Este documento
-> describe lo que hay construido, no lo que se planea.
+> Estado: actualizado el 2026-12-25; tests unitarios y de integración verificados tras
+> añadir la autenticación en dos pasos (TOTP estándar compatible con Ente Auth), cerrar la
+> sección 6 (invitaciones por email, flujo borrador → revisión → publicado, publicación
+> programada, enlace de previsualización, auditoría y resumen editorial), completar el correo
+> saliente (HTML + texto con identidad de marca, remitente con nombre, timeouts SMTP, envío
+> tras el commit y Mailpit local) y mantener la portada sin artículos repetidos y sus bloques
+> de próximos lanzamientos y conciertos, la limpieza de datos de los e2e en `finally`
+> (también si un test falla), el responsive de Lanzamientos, la cinta de «Última hora», la
+> navegación, el proyecto móvil de Playwright y la prioridad 4 (tiempo de lectura, etiquetas
+> clicables y compartir en el detalle). Se mantienen los perfiles con rol (`ADMIN`/`EDITOR`),
+> la gestión de redactores por invitación y los límites de redacción por rol, además del
+> esqueleto de carga y Lanzamientos acotado a los vigentes. Los 46 e2e existentes no se han
+> ampliado con flujos 2FA ni se han reejecutado para este cambio; la última pasada local de
+> Lighthouse (2026-12-23) superó todos los umbrales y las cifras detalladas son de esa
+> ejecución. Este documento describe lo que hay construido, no lo que se planea.
 
 ## Alcance
 
@@ -24,7 +25,7 @@ en CI, así que una regresión rompe el build.
 
 | Pieza | Herramienta | Criterio |
 |---|---|---|
-| Integración backend | Testcontainers + Failsafe | PostgreSQL 17 real, 93 tests |
+| Integración backend | Testcontainers + Failsafe | PostgreSQL 17 real, 103 tests |
 | Cobertura | JaCoCo | Líneas de `com.theblastbeast.service` ≥ 70 % |
 | E2E | Playwright | 46 tests sobre el stack completo (42 escritorio + 4 móvil) |
 | Accesibilidad | `@axe-core/playwright` | WCAG 2.1 AA, 0 violaciones |
@@ -50,7 +51,7 @@ regression` y monitorización de producción. Eso pertenece a M5.
 - **Utilidades de siembra.** `seedUser`, `seedCategory`, `seedBand`, `seedTag`,
   `seedArticle`, `loginAsAdmin` y `refreshCookie` evitan repetir *setup* en cada test.
 
-Distribución de los 93 tests de integración:
+Distribución de los 103 tests de integración:
 
 | Clase | Tests | Qué cubre |
 |---|---|---|
@@ -62,6 +63,7 @@ Distribución de los 93 tests de integración:
 | `AdminArticleCoverIT` | 8 | Subida multipart, variantes WebP, reemplazo, metadatos, borrado conjunto y publicación con portada |
 | `AdminUserIT` | 6 | Invitaciones y perfiles de redacción: crear y listar invitaciones pendientes, entrega manual sin SMTP, revocación, aceptación con creación de perfil `EDITOR` y sesión, validaciones y errores (`INV-*`), `403` de un redactor en gestión de perfiles; perfiles: filtro, actualización, desactivación con invalidación inmediata del access token y del login, restablecimiento de contraseña con revocación de sesiones y guardas de borrado/desactivación |
 | `InvitationEmailIT` | 2 | Correo de invitaciones con `JavaMailSender` simulado: entrega `email` sin `invitationUrl`, asunto, remitente con nombre, HTML + texto, enlace del mensaje válido para consultar la invitación; fallo SMTP → `delivery: manual` con enlace, invitación pendiente listada y creación sin errores |
+| `TwoFactorIT` | 10 | 2FA TOTP extremo a extremo: alta con QR y clave manual y activación con códigos de recuperación; validaciones de setup/enable; login en dos pasos con TOTP; código de recuperación de un solo uso; bucket de rate limit `2fa:<email>` independiente del paso 1; validaciones del login 2FA (`AUTH-010`/`AUTH-011`); desactivación; regeneración de códigos y desactivación con recuperación; reset de 2FA por administrador; limpieza de 2FA con el reset de emergencia de contraseña |
 | `EditorRoleIT` | 4 | Rol `EDITOR`: listado y detalle solo de artículos propios; edición de borrador propio con portada, revisiones y previsualización; `403` al publicar, despublicar, archivar, eliminar o difundir; el administrador ve y gestiona artículos de cualquier redactor |
 | `EditorialWorkflowIT` | 2 | Flujo borrador → revisión → publicado: envío a revisión con requisitos y estado inválido, solo lectura del redactor en revisión, devolución a borrador y limpieza de programación; programación, cancelación y publicación automática de vencidos (`article.publish_scheduled` como «Sistema») |
 | `PreviewAndAuditIT` | 2 | Enlace de previsualización: crear, regenerar, revocar y `PREV-001`; acceso público en cualquier estado con `Cache-Control: no-store` y `X-Robots-Tag: noindex, nofollow`; auditoría de acciones y `GET /api/v1/admin/audit` solo para `ADMIN` |
@@ -72,10 +74,13 @@ Distribución de los 93 tests de integración:
 | `SeoIT` | 3 | Sitemap (con `/lanzamientos` y sin `/categorias/*`), robots y feed global con HTML completo y ETag |
 | `ConcertImportIT` | 1 | Importación de eventos de Ticketmaster |
 
-Los unitarios (100, Surefire) siguen cubriendo la lógica pura de servicios (incluidos
-`ReleaseGenreTest` con el catálogo de 16 géneros, alias y validación e
-`InvitationMailerTest` con 7 casos de correo), mappers, controladores y propiedades con
-Mockito. `mvn clean verify` encadena ambas fases: Surefire en `test`, Failsafe en `verify`.
+Los unitarios (140, Surefire, en 26 suites) siguen cubriendo la lógica pura de servicios
+(incluidos `ReleaseGenreTest` con el catálogo de 16 géneros, alias y validación,
+`InvitationMailerTest` con 7 casos de correo y los unitarios de 2FA: `TotpGeneratorTest`,
+`TwoFactorCryptoTest`, `TwoFactorServiceTest`, `QrCodeGeneratorTest` y las ampliaciones de
+`JwtServiceTest`, `LoginRateLimiterTest`, `AuthenticationServiceTest` y
+`PasswordResetServiceTest`), mappers, controladores y propiedades con Mockito. `mvn clean
+verify` encadena ambas fases: Surefire en `test`, Failsafe en `verify`.
 
 ## Cobertura
 
@@ -94,8 +99,11 @@ donde una regla global se diluiría entre mappers y VOs generados.
 
 | Métrica (servicios) | Valor |
 |---|---|
-| Líneas | **2183 / 2317 = 94,2 %** |
-| Ramas | 565 / 761 = 74,2 % |
+| Líneas | **2352 / 2488 = 94,5 %** |
+| Ramas | 621 / 825 = 75,3 % |
+
+El paquete `com.theblastbeast.service.social` se mide aparte: 150 / 169 líneas (88,8 %) y
+56 / 102 ramas (54,9 %).
 
 El informe HTML queda en `target/site/jacoco/index.html` y CI publica el `.exec`, el XML y
 los reportes de Surefire/Failsafe como artefactos.
@@ -116,11 +124,46 @@ los reportes de Surefire/Failsafe como artefactos.
   aceptado como `EDITOR` y datos de prueba limpiados. El envío real en producción queda
   pendiente de proveedor SMTP, dominio verificado y credenciales.
 
+## Autenticación en dos pasos (2FA)
+
+- **Unitarios**: `TotpGeneratorTest` (7 casos: vectores RFC 6238, ida y vuelta de Base32,
+  Base32 inválido, generación de secretos, ventana de tolerancia de ±1 paso, formato
+  incorrecto y paso actual), `TwoFactorCryptoTest` (4 casos: cifrado y descifrado
+  AES-256-GCM, rechazo de manipulación, hash HMAC-SHA256 de recuperación y normalización de
+  códigos), `TwoFactorServiceTest` (15 casos), `QrCodeGeneratorTest` (1 caso) y las
+  ampliaciones de `JwtServiceTest` (4 casos: access token, reto 2FA, un access token no
+  sirve como reto y tokens inválidos), `LoginRateLimiterTest` (9 casos con el bucket
+  `2fa:<email>`), `AuthenticationServiceTest` (15 casos con login en dos pasos y reto) y
+  `PasswordResetServiceTest` (4 casos con la limpieza de 2FA en el restablecimiento).
+- **Integración**: `TwoFactorIT` (10 casos) prueba el flujo completo por HTTP con PostgreSQL
+  real y Testcontainers: alta con QR y clave manual, validaciones, login en dos pasos con
+  TOTP, código de recuperación de un solo uso, rate limit `2fa:<email>`, validaciones del
+  login 2FA, desactivación, regeneración de códigos y desactivación con recuperación, reset
+  por administrador y limpieza de 2FA con el reset de emergencia de contraseña. Usa el perfil
+  `test` con `login-max-attempts: 3`; como el TOTP depende de ventanas de 30 s, el alta
+  consume el paso actual y el login TOTP usa el paso siguiente.
+- **Frontend**: `npm test` (CI=true) queda en 34 ficheros y 200 tests. `login-page.spec.ts`
+  cubre login sin 2FA con `returnUrl`, reto 2FA, código incorrecto con reintento, `AUTH-010`
+  con vuelta al paso 1, «← Usar otra cuenta», credenciales incorrectas, validaciones, aviso
+  `passwordChanged` y redirecciones con sesión/refresco; `admin-account-page.spec.ts` cubre
+  estados, activación (QR, clave manual, código, códigos), validaciones, errores, copia de
+  códigos (éxito, sin clipboard y fallo), regeneración, desactivación y error de carga;
+  `admin-users-page.spec.ts` cubre badge, botón de reset solo en terceros, confirmación,
+  cancelación y error; `admin-audit-page.spec.ts` cubre las etiquetas 2FA.
+- **E2E**: los 46 tests existentes no añaden flujos 2FA ni se han reejecutado para este
+  cambio. Usan el admin del seed (que arranca sin 2FA) porque `adminAuthHeaders` espera
+  `accessToken` en la respuesta de `/api/v1/auth/login`.
+
 ## E2E con Playwright
 
 `the-blast-beast-web` incluye `playwright.config.ts` y la carpeta `e2e/`, que atacan el
 stack completo (Caddy → SSR → API → PostgreSQL) en `http://localhost:8088`. `E2E_BASE_URL`
 permite apuntar a otro entorno.
+
+Los 46 tests e2e actuales no cubren todavía flujos de 2FA: el login de los tests de
+administración usa el admin del seed sin 2FA, porque `adminAuthHeaders` espera `accessToken`
+directamente en la respuesta de `/api/v1/auth/login` (con 2FA activado la respuesta trae un
+reto y no un access token).
 
 | Spec | Tests | Contenido |
 |---|---|---|

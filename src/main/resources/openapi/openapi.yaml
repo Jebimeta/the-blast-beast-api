@@ -552,6 +552,38 @@ paths:
               $ref: '#/components/schemas/LoginRequest'
       responses:
         '200':
+          description: >
+            Si la cuenta tiene 2FA activado devuelve un reto que debe
+            completarse en `/api/v1/auth/login/2fa`; en caso contrario inicia
+            la sesión y envía la cookie de refresco.
+          headers:
+            Set-Cookie:
+              description: Cookie HttpOnly con el token de refresco (solo si se emite sesión)
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/v1/auth/login/2fa:
+    post:
+      tags:
+        - auth
+      operationId: loginTwoFactor
+      summary: Completa el inicio de sesión con un código TOTP o de recuperación
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TwoFactorLoginRequest'
+      responses:
+        '200':
           description: Sesión iniciada; la cookie de refresco se envía en la respuesta
           headers:
             Set-Cookie:
@@ -562,8 +594,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AuthResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '429':
           $ref: '#/components/responses/TooManyRequests'
 
@@ -637,6 +673,132 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/auth/2fa:
+    get:
+      tags:
+        - auth
+      operationId: getTwoFactorStatus
+      summary: Estado de la autenticación en dos pasos del usuario autenticado
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Estado de 2FA y códigos de recuperación restantes
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TwoFactorStatus'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/auth/2fa/setup:
+    post:
+      tags:
+        - auth
+      operationId: setupTwoFactor
+      summary: Inicia la configuración de 2FA y devuelve el QR y la clave manual
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TwoFactorSetupRequest'
+      responses:
+        '200':
+          description: Secreto TOTP pendiente de verificar con un código
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TwoFactorSetupResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/auth/2fa/enable:
+    post:
+      tags:
+        - auth
+      operationId: enableTwoFactor
+      summary: Verifica un código TOTP, activa 2FA y entrega los códigos de recuperación
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TwoFactorCodeRequest'
+      responses:
+        '200':
+          description: 2FA activado; los códigos de recuperación solo se muestran esta vez
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TwoFactorRecoveryCodesResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/auth/2fa/disable:
+    post:
+      tags:
+        - auth
+      operationId: disableTwoFactor
+      summary: Desactiva 2FA tras confirmar contraseña y un código TOTP o de recuperación
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TwoFactorConfirmRequest'
+      responses:
+        '204':
+          description: 2FA desactivado y códigos de recuperación eliminados
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/auth/2fa/recovery-codes:
+    post:
+      tags:
+        - auth
+      operationId: regenerateTwoFactorRecoveryCodes
+      summary: Regenera los códigos de recuperación tras confirmar contraseña y un código
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TwoFactorConfirmRequest'
+      responses:
+        '200':
+          description: Nuevos códigos de recuperación; los anteriores dejan de valer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TwoFactorRecoveryCodesResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
 
   /api/v1/auth/invitations/{token}:
     get:
@@ -2053,6 +2215,31 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /api/v1/admin/users/{id}/two-factor/reset:
+    post:
+      tags:
+        - admin-users
+      operationId: resetAdminUserTwoFactor
+      summary: Desactiva la autenticación en dos pasos de un perfil
+      description: >
+        Limpia el secreto TOTP y los códigos de recuperación del perfil. Es
+        idempotente y no permite que un administrador se lo aplique a sí mismo.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      responses:
+        '204':
+          description: 2FA restablecido para el perfil
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
   # -------------------------------------------------------------------
   # Resumen del panel de redacción
   # -------------------------------------------------------------------
@@ -3131,6 +3318,7 @@ components:
         - displayName
         - role
         - status
+        - twoFactorEnabled
         - createdAt
         - updatedAt
       properties:
@@ -3146,6 +3334,8 @@ components:
           $ref: '#/components/schemas/AdminRole'
         status:
           $ref: '#/components/schemas/AdminUserStatus'
+        twoFactorEnabled:
+          type: boolean
         createdAt:
           type: string
           format: date-time
@@ -3371,6 +3561,128 @@ components:
           description: Segundos de validez del token de acceso
         user:
           $ref: '#/components/schemas/AuthUser'
+
+    LoginResponse:
+      type: object
+      required:
+        - twoFactorRequired
+      properties:
+        twoFactorRequired:
+          type: boolean
+          description: Si es true, la sesión aún no se ha emitido y hay que completar 2FA
+        challengeToken:
+          type: string
+          description: Reto temporal de un solo uso para `/api/v1/auth/login/2fa`
+        challengeExpiresIn:
+          type: integer
+          description: Segundos de validez del reto de 2FA
+        accessToken:
+          type: string
+        tokenType:
+          type: string
+          example: Bearer
+        expiresIn:
+          type: integer
+          description: Segundos de validez del token de acceso
+        user:
+          $ref: '#/components/schemas/AuthUser'
+
+    TwoFactorLoginRequest:
+      type: object
+      required:
+        - challengeToken
+        - code
+      properties:
+        challengeToken:
+          type: string
+          minLength: 1
+        code:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Código TOTP de 6 dígitos o código de recuperación
+
+    TwoFactorStatus:
+      type: object
+      required:
+        - enabled
+        - pendingSetup
+        - recoveryCodesRemaining
+      properties:
+        enabled:
+          type: boolean
+        pendingSetup:
+          type: boolean
+        recoveryCodesRemaining:
+          type: integer
+
+    TwoFactorSetupRequest:
+      type: object
+      required:
+        - password
+      properties:
+        password:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 200
+
+    TwoFactorSetupResponse:
+      type: object
+      required:
+        - secret
+        - otpauthUri
+        - qrDataUrl
+      properties:
+        secret:
+          type: string
+          description: Clave TOTP en Base32 para introducir a mano
+        otpauthUri:
+          type: string
+          description: URI otpauth:// para Ente Auth u otra app TOTP
+        qrDataUrl:
+          type: string
+          description: Imagen PNG del QR como data URL
+
+    TwoFactorCodeRequest:
+      type: object
+      required:
+        - code
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 32
+
+    TwoFactorConfirmRequest:
+      type: object
+      required:
+        - password
+        - code
+      properties:
+        password:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 200
+        code:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Código TOTP de 6 dígitos o código de recuperación
+
+    TwoFactorRecoveryCodesResponse:
+      type: object
+      required:
+        - recoveryCodes
+        - remaining
+      properties:
+        recoveryCodes:
+          type: array
+          items:
+            type: string
+        remaining:
+          type: integer
 
     # -----------------------------------------------------------------
     # Artículos editoriales

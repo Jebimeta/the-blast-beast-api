@@ -27,6 +27,10 @@ blastbeast:
     login-window: PT15M
     login-max-attempts: 3
     login-max-attempts-per-ip: 10
+  two-factor:
+    encryption-key: integration-test-totp-key-with-more-than-32-chars
+    challenge-ttl: PT5M
+    recovery-code-count: 10
   bootstrap:
     # Sin credenciales: los tests crean sus propios usuarios.
     email:

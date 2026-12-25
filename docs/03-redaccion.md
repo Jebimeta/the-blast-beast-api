@@ -1,6 +1,6 @@
 # M2 — Redacción
 
-> Estado: actualizado el 2026-12-23. Este documento describe lo que hay construido, no lo
+> Estado: actualizado el 2026-12-25. Este documento describe lo que hay construido, no lo
 > que se planea.
 
 ## Alcance
@@ -28,9 +28,11 @@ el enlace de previsualización de sus artículos y consulta en solo lectura el r
 piezas (en revisión, publicadas o archivadas), además de su resumen editorial limitado a sus
 artículos.
 
-**Mejora futura (no implementada):** autenticación en dos pasos (2FA) para los perfiles de
-redacción y administración. Queda documentada como siguiente paso de seguridad, no forma
-parte de esta entrega.
+Además, la redacción y la administración cuentan con **verificación en dos pasos (2FA)**
+basada en TOTP estándar (RFC 6238), compatible con Ente Auth y cualquier aplicación TOTP:
+alta desde `/admin/cuenta` con QR y clave manual, códigos de recuperación de un solo uso,
+login en dos pasos, reset por un administrador y limpieza con el restablecimiento de
+emergencia de contraseña.
 
 Fuera de M2: RSS, sitemap, prerender y despliegue en producción.
 
@@ -39,6 +41,7 @@ Fuera de M2: RSS, sitemap, prerender y despliegue en producción.
 ```
 users ──< refresh_tokens
   │  ├──< user_invitations (created_by)
+  │  ├──< user_recovery_codes
   │  └──< audit_log (actor_id nullable)
   │
   └──< articles >── media_assets (cover_media_id)
@@ -48,8 +51,12 @@ users ──< refresh_tokens
 media_assets ──< media_assets (parent_id: original -> thumb / hero)
 ```
 
-- `users`: `password_hash`, `role` (`ADMIN | EDITOR`), `status` (`ACTIVE | DISABLED`) y
-  timestamps. Las altas se hacen por invitación (`user_invitations`).
+- `users`: `password_hash`, `role` (`ADMIN | EDITOR`), `status` (`ACTIVE | DISABLED`),
+  timestamps y, desde `V7__two_factor_auth.sql`, `totp_secret` (secreto TOTP cifrado con
+  AES-256-GCM), `totp_enabled` (`false` por defecto) y `totp_last_used_step` (último paso
+  TOTP consumido para impedir la reutilización), con la restricción
+  `chk_users_totp_consistency` (`not totp_enabled or totp_secret is not null`). Las altas se
+  hacen por invitación (`user_invitations`).
 - `refresh_tokens`: solo se guarda el hash SHA-256; `family_id` permite revocar toda la
   cadena cuando se detecta reutilización.
 - `media_assets`: almacena únicamente portadas de artículos. El original y sus variantes
@@ -65,6 +72,11 @@ media_assets ──< media_assets (parent_id: original -> thumb / hero)
 - `user_invitations`: `email`, `display_name`, `token_hash` (SHA-256; el token en claro
   nunca se guarda), `expires_at` (72 h por defecto), `accepted_at`, `revoked_at`,
   `created_by` (FK `users`) y timestamps. Un enlace solo puede aceptarse una vez.
+- `user_recovery_codes` (`V7__two_factor_auth.sql`): `user_id` (FK `users`, `on delete
+  cascade`), `code_hash` (HMAC-SHA256 con la clave de 2FA; el código en claro nunca se
+  guarda), `used_at` (marca de un solo uso) y `created_at`, con índice por `user_id` y
+  restricción única `(user_id, code_hash)`. Al regenerar los códigos o limpiar 2FA se borran
+  los anteriores del usuario.
 - `audit_log`: `actor_id` (FK nullable `users`, `on delete set null`), `actor_name`
   (instantánea del nombre en el momento de la acción), `action`, `entity_type`, `entity_id`,
   `summary` y `created_at`. La auditoría sobrevive al borrado del usuario.
@@ -73,11 +85,17 @@ media_assets ──< media_assets (parent_id: original -> thumb / hero)
 
 | Método | Ruta | Descripción |
 |---|---|---|
-| POST | `/api/v1/auth/login` | Email + contraseña; devuelve access token y fija la cookie de refresco |
+| POST | `/api/v1/auth/login` | Email + contraseña; devuelve `AuthResponse` con access token y fija la cookie de refresco, o `LoginResponse` con `twoFactorRequired`, `challengeToken` y `challengeExpiresIn` si la cuenta tiene 2FA |
+| POST | `/api/v1/auth/login/2fa` | `{challengeToken, code}`: completa el login con un código TOTP o de recuperación y devuelve `AuthResponse` con la cookie de refresco |
 | POST | `/api/v1/auth/refresh` | Rota el refresco y devuelve un access token nuevo |
 | POST | `/api/v1/auth/logout` | Revoca el refresco y borra la cookie |
 | GET | `/api/v1/auth/me` | Usuario autenticado |
 | POST | `/api/v1/auth/password` | Cambia la contraseña y revoca las sesiones abiertas |
+| GET | `/api/v1/auth/2fa` | Estado 2FA: `enabled`, `pendingSetup` y `recoveryCodesRemaining` |
+| POST | `/api/v1/auth/2fa/setup` | `{password}`: inicia el alta y devuelve `{secret, otpauthUri, qrDataUrl}` |
+| POST | `/api/v1/auth/2fa/enable` | `{code}`: verifica el primer TOTP, activa 2FA y devuelve los códigos de recuperación en claro una sola vez |
+| POST | `/api/v1/auth/2fa/disable` | `{password, code}`: desactiva 2FA y borra los códigos |
+| POST | `/api/v1/auth/2fa/recovery-codes` | `{password, code}`: regenera los códigos de recuperación y los devuelve en claro una sola vez |
 | GET | `/api/v1/auth/invitations/{token}` | Invitación vigente: correo, nombre y caducidad |
 | POST | `/api/v1/auth/invitations/accept` | `{token, password}`: crea el perfil `EDITOR` `ACTIVE`, devuelve `AuthResponse`, fija la cookie de refresco y audita `invitation.accept` con el nuevo usuario como actor |
 
@@ -91,8 +109,15 @@ Diseño:
   se revoca **toda la familia** (`family_id`) y se responde `401 REFRESH_TOKEN_INVALID`.
 - El backend es stateless: `SessionCreationPolicy.STATELESS`, sin formulario ni Basic.
 - Contraseñas con BCrypt.
+- **Login en dos pasos**: si la cuenta tiene 2FA activada, el login con contraseña correcta
+  no emite sesión: devuelve un reto JWT de corta duración (5 minutos por defecto,
+  `TWO_FACTOR_CHALLENGE_TTL`) con `purpose: "2fa"`, distinto del `purpose: "access"` del
+  access token; el reto solo sirve en `POST /api/v1/auth/login/2fa` y nunca se acepta como
+  Bearer. El segundo paso canjea el reto y un código TOTP o de recuperación por la sesión.
 - El login limita los fallos por IP y por IP + email (`AUTH_LOGIN_*`). Al superar el
-  límite responde `429` con `Retry-After`.
+  límite responde `429` con `Retry-After`. Los fallos de códigos 2FA se cuentan aparte por
+  cuenta (`2fa:<email>`), con la misma ventana y límite; ver
+  [Verificación en dos pasos (2FA)](#verificación-en-dos-pasos-2fa).
 - Cambiar la contraseña exige la actual, aplica una longitud mínima de 12 caracteres y
   revoca todos los refrescos del usuario. La sesión en memoria del navegador se limpia y
   se vuelve al login.
@@ -116,7 +141,81 @@ ADMIN al arrancar. En `dev`/`local` el seed ya crea:
 redaccion@theblastbeast.com / Redaccion2026!
 ```
 
-Son credenciales de desarrollo: cámbialas o usa bootstrap en producción.
+Son credenciales de desarrollo: cámbialas o usa bootstrap en producción. El admin del seed
+arranca sin 2FA; se activa desde `/admin/cuenta`.
+
+### Verificación en dos pasos (2FA)
+
+- **TOTP estándar (RFC 6238)**: HMAC-SHA1, 6 dígitos, periodo de 30 s y ventana de tolerancia
+  de ±1 paso. La URI `otpauth://totp/The%20Blast%20Beast:<email>` declara `issuer=The Blast
+  Beast`, `algorithm=SHA1`, `digits=6` y `period=30`; es compatible con **Ente Auth** y
+  cualquier autenticador TOTP, sin integración específica con Ente. El QR se genera como PNG
+  en data URL.
+- **Alta** (usuario autenticado, desde `/admin/cuenta`):
+  1. `POST /api/v1/auth/2fa/setup` con `{password}` comprueba la contraseña actual
+     (`400 AUTH-007` si no coincide), genera un secreto aleatorio en Base32, lo guarda
+     cifrado como pendiente (`totp_enabled = false`), borra códigos de recuperación previos
+     y devuelve `TwoFactorSetupResponse {secret, otpauthUri, qrDataUrl}`. Si 2FA ya está
+     activada responde `409 AUTH-012`.
+  2. `POST /api/v1/auth/2fa/enable` con `{code}` exige un setup pendiente (`400 AUTH-014` si
+     no se ha iniciado), valida el código TOTP, marca `totp_enabled = true`, guarda el paso
+     consumido y devuelve `TwoFactorRecoveryCodesResponse {recoveryCodes, remaining}` en
+     claro una sola vez. Audita `two-factor.enable`.
+- **Códigos de recuperación**: `TWO_FACTOR_RECOVERY_CODE_COUNT` (10 por defecto, entre 4 y
+  20), alfabeto sin caracteres ambiguos `ABCDEFGHJKMNPQRSTUVWXYZ23456789`, formato
+  `XXXXX-XXXXX`, guardados como HMAC-SHA256. Se aceptan sin guiones ni espacios y sin
+  distinguir mayúsculas (se normalizan) y se consumen al usarse (`used_at`). Al activar o
+  regenerar se sustituyen todos. `GET /api/v1/auth/2fa` devuelve `TwoFactorStatus {enabled,
+  pendingSetup, recoveryCodesRemaining}`.
+- **Login en dos pasos**: `POST /api/v1/auth/login` valida email y contraseña. Si la cuenta
+  tiene 2FA activada no emite sesión ni cookie: devuelve `LoginResponse` con
+  `twoFactorRequired: true`, `challengeToken` y `challengeExpiresIn`. El reto es un JWT
+  firmado de 5 minutos (`TWO_FACTOR_CHALLENGE_TTL`) con `purpose: "2fa"`, el id y el email del
+  usuario, que no sirve como access token (`purpose: "access"`). `POST
+  /api/v1/auth/login/2fa` recibe `{challengeToken, code}`: valida el reto (`401 AUTH-010` si
+  es inválido, caducado o de otro propósito), bloquea la fila del usuario con
+  `findByIdForUpdate` (`PESSIMISTIC_WRITE`) para serializar intentos, exige cuenta `ACTIVE`
+  (`403 AUTH-006`) y 2FA activada (`401 AUTH-010` si se desactivó entretanto), verifica el
+  código y emite `AuthResponse` con access token y cookie de refresco. El campo `code` admite
+  espacios o guiones: si al quitarlos son 6 dígitos se valida como TOTP; en cualquier otro
+  caso se busca como código de recuperación. Un TOTP ya usado o de un paso anterior o igual
+  al último consumido se rechaza (`400 AUTH-011`), y un código de recuperación ya usado
+  también (`400 AUTH-011`).
+- **Desactivación y regeneración** (usuario autenticado): `POST /api/v1/auth/2fa/disable` y
+  `POST /api/v1/auth/2fa/recovery-codes` reciben `{password, code}`: comprueban la contraseña
+  actual (`400 AUTH-007`), exigen 2FA activada (`409 AUTH-013`) y un código TOTP o de
+  recuperación válido (`400 AUTH-011`). Desactivar limpia secreto, `totp_enabled`,
+  `totp_last_used_step` y códigos (audita `two-factor.disable`); regenerar borra los códigos
+  anteriores y devuelve los nuevos en claro una sola vez (audita `two-factor.recovery_codes`).
+- **Errores propios**: `AUTH-010` reto inválido o caducado (`401`), `AUTH-011` código
+  incorrecto (`400`, para no disparar el refresco automático en endpoints autenticados),
+  `AUTH-012` 2FA ya activada (`409`), `AUTH-013` 2FA no activada (`409`) y `AUTH-014` setup
+  no iniciado (`400`). Se suman `AUTH-006` (cuenta desactivada, `403`) y `AUTH-007`
+  (contraseña actual incorrecta, `400`).
+- **Límite de intentos**: además de los buckets de login por IP y por IP + email, los fallos
+  de códigos 2FA (`AUTH-011`) se cuentan en un bucket separado por cuenta (`2fa:<email>`,
+  independiente de la IP) con la misma ventana y límite (`AUTH_LOGIN_WINDOW`,
+  `AUTH_LOGIN_MAX_ATTEMPTS`). Un paso 1 correcto limpia los fallos de contraseña pero no el
+  bucket de 2FA; solo se limpia al completar 2FA. Al superar el límite, `POST
+  /api/v1/auth/login/2fa` responde `429 AUTH-009` con `Retry-After` antes de validar el
+  código. El estado vive en memoria por instancia.
+- **Cifrado y clave**: `TwoFactorCrypto` deriva la clave de `TOTP_ENCRYPTION_KEY`
+  (`blastbeast.two-factor.encryption-key`, mínimo 32 caracteres; obligatoria en producción y
+  con valor de desarrollo en `dev`/`local` si está vacía). Los secretos se cifran con
+  AES-256-GCM con IV aleatorio y los códigos de recuperación se hashean con HMAC-SHA256; el
+  material en claro nunca se guarda ni se escribe en logs o auditoría.
+- **Reset por administrador**: `POST /api/v1/admin/users/{id}/two-factor/reset` (solo
+  `ADMIN`) limpia secreto, `totp_enabled`, `totp_last_used_step` y códigos de recuperación del
+  perfil indicado. Responde `204`, es idempotente, no permite actuar sobre el propio perfil
+  (`400 USER-003`), no cambia la contraseña ni revoca sesiones y audita
+  `user.two-factor.reset`. La cuenta afectada vuelve a entrar sin 2FA y puede darla de alta
+  de nuevo.
+- **Break-glass**: `PasswordResetService` (perfil `reset-password` /
+  `ops/reset-admin-password.sh`) llama a `twoFactorService.clear(user)` antes de guardar la
+  contraseña nueva: el restablecimiento de emergencia limpia también 2FA y códigos.
+- **Auditoría**: `two-factor.enable`, `two-factor.disable`, `two-factor.recovery_codes` y
+  `user.two-factor.reset` en `audit_log`, con el usuario como actor (el reset administrativo,
+  con el administrador que lo ejecuta).
 
 ### Cambio y restablecimiento de contraseña
 
@@ -124,7 +223,9 @@ Son credenciales de desarrollo: cámbialas o usa bootstrap en producción.
   revocan los refrescos y se cierra la sesión.
 - Si el administrador no puede entrar, el script `ops/reset-admin-password.sh` del repo de
   despliegue pide la nueva contraseña por consola y arranca la API con el perfil
-  `reset-password`. No envía correo ni abre el puerto HTTP.
+  `reset-password`. No envía correo ni abre el puerto HTTP. Además de cambiar la contraseña,
+  limpia la verificación en dos pasos y los códigos de recuperación del perfil, para que sea
+  un mecanismo de emergencia completo si se pierde el autenticador.
 - El perfil `reset-password` se ejecuta como tarea de mantenimiento y termina con código 0
   si el cambio fue correcto. No se activa sobre la API en marcha: es un proceso aparte que
   se conecta a la misma base de datos.
@@ -145,9 +246,10 @@ administrador.
 
 | Método | Ruta | Descripción |
 |---|---|---|
-| GET | `/api/v1/admin/users` | Listado paginado (`page`, `size` máx. 50, por defecto 20; `q` sobre nombre o correo; `role`; `status`), ordenado por nombre |
+| GET | `/api/v1/admin/users` | Listado paginado (`page`, `size` máx. 50, por defecto 20; `q` sobre nombre o correo; `role`; `status`), ordenado por nombre; cada `AdminUser` incluye `twoFactorEnabled` |
 | PUT | `/api/v1/admin/users/{id}` | Actualiza nombre, correo y estado (`ACTIVE`/`DISABLED`); el rol no se cambia por API |
 | POST | `/api/v1/admin/users/{id}/password` | Restablece la contraseña (12–200 caracteres) y revoca los refresh tokens del perfil |
+| POST | `/api/v1/admin/users/{id}/two-factor/reset` | Limpia la 2FA y los códigos de recuperación del perfil (`204`, idempotente); no cambia la contraseña ni revoca sesiones |
 | DELETE | `/api/v1/admin/users/{id}` | Elimina un perfil sin contenido asociado |
 | GET | `/api/v1/admin/users/invitations` | Invitaciones pendientes no caducadas, ordenadas de más reciente a más antigua |
 | POST | `/api/v1/admin/users/invitations` | Crea una invitación `{displayName, email}`; revoca las pendientes anteriores del mismo correo; devuelve `InvitationCreatedResponse {invitation, delivery, invitationUrl?}` (`delivery`: `manual` o `email`) |
@@ -183,7 +285,11 @@ Reglas y errores:
   `invitation.accept` con el nuevo usuario como actor y devuelve sesión como el login.
 - Desactivar un perfil revoca todos sus refresh tokens; además su access token deja de
   valer en la siguiente petición porque `JwtAuthenticationFilter` exige `ACTIVE`.
-- Un administrador no puede desactivar ni eliminar su propio perfil (`USER-003`).
+- Un administrador no puede desactivar ni eliminar su propio perfil (`USER-003`), ni
+  restablecerse su propia 2FA por esta vía (`USER-003`).
+- `POST /api/v1/admin/users/{id}/two-factor/reset` limpia secreto, `totp_enabled`,
+  `totp_last_used_step` y códigos de recuperación, es idempotente, no toca la contraseña ni
+  revoca sesiones y audita `user.two-factor.reset`. Perfil inexistente: `404 USER-001`.
 - Los perfiles `ADMIN` no se pueden eliminar (`USER-004`).
 - Un perfil con artículos como autor o revisiones como editor no se puede eliminar
   (`USER-005`): el administrador debe borrar antes esos artículos.
@@ -272,10 +378,11 @@ Reglas:
   `delete`, `submit_review`, `return_to_draft`, `publish`, `publish_scheduled`, `unpublish`,
   `archive`, `schedule`, `cancel_schedule`, `preview_link.create`, `preview_link.revoke`,
   `cover.upload`, `cover.update`, `cover.delete`, `revision.restore`), usuarios (`user.update`,
-  `user.password.reset`, `user.delete`) e invitaciones (`invitation.create`,
-  `invitation.revoke`, `invitation.accept`), con el nombre del actor como instantánea. Las
-  tareas automáticas usan el actor «Sistema». `GET /api/v1/admin/audit` (solo `ADMIN`)
-  devuelve el registro paginado, los más recientes primero.
+  `user.password.reset`, `user.two-factor.reset`, `user.delete`), invitaciones
+  (`invitation.create`, `invitation.revoke`, `invitation.accept`) y 2FA (`two-factor.enable`,
+  `two-factor.disable`, `two-factor.recovery_codes`), con el nombre del actor como
+  instantánea. Las tareas automáticas usan el actor «Sistema». `GET /api/v1/admin/audit`
+  (solo `ADMIN`) devuelve el registro paginado, los más recientes primero.
 - **Resumen editorial**: `GET /api/v1/admin/dashboard` devuelve contadores y hasta 5
   artículos por lista (ordenados por `updatedAt` descendente): `drafts` (`DRAFT`),
   `inReview` (`IN_REVIEW` sin `scheduledAt`), `scheduled` (`IN_REVIEW` con `scheduledAt`,
@@ -347,7 +454,7 @@ nuevas para aceptar invitaciones y ver previsualizaciones:
 
 | Ruta | Contenido |
 |---|---|
-| `/admin/login` | Acceso con email y contraseña; tras entrar redirige a `/admin` (o al `returnUrl` indicado) |
+| `/admin/login` | Acceso en dos pasos: email y contraseña y, si la cuenta tiene 2FA, código TOTP o de recuperación; tras entrar redirige a `/admin` (o al `returnUrl` indicado) |
 | `/admin` | Resumen editorial: contadores de borradores, en revisión, programados, sin portada y sin texto alternativo, listas de hasta 5 artículos por sección y lanzamientos próximos; el redactor ve solo sus artículos. Es la página de inicio tras el login |
 | `/admin/articulos` | Listado con filtros por estado (incluido «En revisión») y texto; el administrador ve todos y tiene acciones de estado y borrado; el redactor ve «Mis artículos» sin acciones editoriales («Editar» en borradores y «Ver» en el resto) |
 | `/admin/articulos/nuevo` | Editor de artículo nuevo (el redactor crea borradores y puede guardarlos y enviarlos a revisión) |
@@ -355,9 +462,9 @@ nuevas para aceptar invitaciones y ver previsualizaciones:
 | `/admin/radar` | CRUD editorial del radar de lanzamientos (se publica en `/lanzamientos`); solo `ADMIN` |
 | `/admin/agenda` | Sincronización con Ticketmaster, historial y curación de conciertos; solo `ADMIN` |
 | `/admin/contactos` | Contactos de prensa con búsqueda, filtro por categoría y descarga CSV/Excel; solo `ADMIN` |
-| `/admin/redactores` | Gestión de perfiles de redactor (búsqueda, filtros de rol —por defecto `EDITOR`— y estado, edición, restablecimiento de contraseña, activar/desactivar y borrado) e invitaciones: alta mediante invitación sin contraseña, enlace manual copiable si no hay SMTP y listado de invitaciones pendientes con revocación; solo `ADMIN` |
-| `/admin/auditoria` | Registro de auditoría con etiquetas legibles, código de acción y paginación de 20; solo `ADMIN` |
-| `/admin/cuenta` | Cambio de contraseña del usuario autenticado |
+| `/admin/redactores` | Gestión de perfiles de redactor (búsqueda, filtros de rol —por defecto `EDITOR`— y estado, edición, restablecimiento de contraseña, badge `2FA activo`/`Sin 2FA`, restablecimiento de 2FA de terceros, activar/desactivar y borrado) e invitaciones: alta mediante invitación sin contraseña, enlace manual copiable si no hay SMTP y listado de invitaciones pendientes con revocación; solo `ADMIN` |
+| `/admin/auditoria` | Registro de auditoría con etiquetas legibles (incluidas las acciones de 2FA), código de acción y paginación de 20; solo `ADMIN` |
+| `/admin/cuenta` | Cambio de contraseña y gestión de la verificación en dos pasos del usuario autenticado: alta con QR y clave manual, activación con código, panel de códigos de recuperación, regeneración y desactivación |
 | `/admin/invitar/:token` | Página pública de aceptación de invitación (contraseña y confirmación); al aceptar inicia sesión y redirige a `/admin` |
 | `/previsualizacion/:token` | Previsualización pública del artículo en cualquier estado, con aviso y `meta robots` `noindex,follow`; enlace no válido muestra un estado vacío sin filtrar datos |
 
@@ -365,6 +472,26 @@ Detalles:
 
 - `AuthService` mantiene el access token en memoria y restaura la sesión con la cookie al
   cargar. `authInterceptor` reintenta una vez tras refrescar y redirige al login si falla.
+  `login` devuelve un `LoginOutcome` (sesión o reto 2FA); `loginTwoFactor` canjea el reto y
+  emite la sesión. Expone además `getTwoFactorStatus`, `setupTwoFactor`, `enableTwoFactor`,
+  `disableTwoFactor` y `regenerateTwoFactorRecoveryCodes`. Los endpoints `/api/v1/auth/login`
+  y `/api/v1/auth/login/2fa` son públicos para el interceptor.
+- `/admin/login` alterna entre el paso de credenciales y el de código (`step` `'credentials'`
+  o `'twoFactor'`, formulario `codeForm` con control `#code`). Si llega `AUTH-010` (reto
+  caducado) vuelve al paso 1 con el aviso «La verificación en dos pasos ha caducado. Introduce
+  de nuevo tus credenciales.». «← Usar otra cuenta» vuelve al paso 1; un código incorrecto
+  (`AUTH-011`) mantiene el paso 2 para reintentar.
+- `/admin/cuenta` muestra el estado (`Activada`, `Configuración pendiente` o `Desactivada`) y
+  trabaja con los modos `idle`, `setupPassword`, `setupVerify`, `regenerate` y `disable`. El
+  alta pide la contraseña actual, muestra el QR (`qrDataUrl`) y la clave manual en Base32, y
+  exige un código antes de activar. Tras activar o regenerar se muestra el panel de códigos
+  de recuperación (`XXXXX-XXXXX`) con «Copiar códigos» y «He guardado los códigos»; los
+  códigos solo se muestran una vez. Desactivar y regenerar piden contraseña y un código TOTP
+  o de recuperación.
+- `/admin/redactores` muestra `2FA activo` o `Sin 2FA` en cada perfil y ofrece
+  `Restablecer 2FA` solo si `twoFactorEnabled && !isSelf`; pide confirmación, llama a
+  `resetUserTwoFactor(id)` y avisa con «Verificación en dos pasos restablecida para
+  {displayName}».
 - `adminGuard` protege el layout; las rutas públicas siguen siendo SSR. `adminOnlyGuard`
   protege `radar`, `agenda`, `contactos`, `redactores` y `auditoria` y redirige a
   `/admin/articulos` si el usuario no es `ADMIN`. La navegación del administrador tiene 8
@@ -425,15 +552,27 @@ Detalles:
 
 `src/main/resources/db/dev/R__seed.sql` crea/actualiza el usuario de redacción (rol
 `ADMIN`) y mantiene el contenido de ejemplo de M1. Es repetible y no se carga en producción.
+El admin del seed arranca sin 2FA (las columnas de `V7` tienen valores por defecto
+compatibles); se activa manualmente desde `/admin/cuenta` y se puede restablecer con
+`POST /api/v1/admin/users/{id}/two-factor/reset`.
 
 ## Pruebas
 
-- Backend: 100 tests unitarios (21 suites) y 93 de integración con Testcontainers (17
-  suites). El correo añade `InvitationMailerTest` (7 casos: sin SMTP, sin
+- Backend: 140 tests unitarios (26 suites) y 103 de integración con Testcontainers (18
+  suites), con JaCoCo en 94,5 % de líneas (2352/2488) y 75,3 % de ramas (621/825) del
+  paquete de servicios. El correo añade `InvitationMailerTest` (7 casos: sin SMTP, sin
   `JavaMailSender`, HTML + texto con escape, horario de invierno y verano, remitente
   personalizado y por defecto, saludo genérico sin caducidad y fallo SMTP) e
   `InvitationEmailIT` (2 casos con `JavaMailSender` simulado: entrega `email` con enlace
-  válido para la invitación y fallback `manual` si el SMTP falla). La sección 6 añade
+  válido para la invitación y fallback `manual` si el SMTP falla). La 2FA añade
+  `TotpGeneratorTest` (vectores RFC 6238, Base32, ventana de tolerancia y formato),
+  `TwoFactorCryptoTest` (AES-256-GCM y HMAC-SHA256), `TwoFactorServiceTest`,
+  `QrCodeGeneratorTest` y amplía `JwtServiceTest`, `LoginRateLimiterTest`,
+  `AuthenticationServiceTest` y `PasswordResetServiceTest`; `TwoFactorIT` (10 casos) cubre
+  alta con QR y clave manual, validaciones, login en dos pasos con TOTP, código de
+  recuperación de un solo uso, rate limit separado, validaciones del login 2FA,
+  desactivación, regeneración y desactivación con recuperación, reset por administrador y
+  limpieza de 2FA con el reset de emergencia de contraseña. La sección 6 añade
   `EditorialWorkflowIT` (2 casos: borrador → revisión → publicado, devolución a borrador,
   programación, cancelación y publicación automática de vencidos), `PreviewAndAuditIT` (2
   casos: creación/revocación/regeneración del enlace de previsualización, acceso público
@@ -443,10 +582,12 @@ Detalles:
   manual sin SMTP, revocación, aceptación con creación de perfil y sesión, validaciones y
   errores (`INV-*`), y `403` de un redactor. Se mantienen `EditorRoleIT` (4 casos),
   `AdminArticleCoverIT` (8 casos) y `AdminArticleIT` (12 casos).
-- Frontend: 33 ficheros y 169 tests unitarios en verde (páginas públicas, Lanzamientos,
-  redacción, flujo editorial del editor, dashboard, auditoría, invitaciones, contactos de
-  prensa, agenda editorial, campo de chips `NameListInput`, `adminOnlyGuard`, página de
-  redactores y listado de artículos por rol).
+- Frontend: 34 ficheros y 200 tests unitarios en verde (páginas públicas, Lanzamientos,
+  redacción, flujo editorial del editor, dashboard, auditoría con etiquetas 2FA,
+  invitaciones, login en dos pasos con `login-page.spec.ts`, gestión 2FA completa en
+  `/admin/cuenta`, restablecimiento de 2FA en redactores, contactos de prensa, agenda
+  editorial, campo de chips `NameListInput`, `adminOnlyGuard`, página de redactores y
+  listado de artículos por rol).
 - E2E (Playwright): 46 tests (42 de escritorio + 4 móviles): 15 de accesibilidad (14
   páginas públicas nuevas incluidas invitación y previsualización no válidas + login y
   panel con las 7 páginas de administración nuevas), 8 de administración (dashboard,
@@ -454,6 +595,8 @@ Detalles:
   revisión, programación/cancelación, devolución, publicación y solo lectura; CRUD de
   artículos y lanzamientos; filtros; contactos; agenda), 19 públicos y 4 móviles. Cero
   violaciones axe WCAG 2.1 AA y sin scroll horizontal a 390/412 px en las páginas nuevas.
+  Los 46 e2e existentes no añaden flujos 2FA: `adminAuthHeaders` espera `accessToken` en la
+  respuesta del login y funcionan con el admin del seed sin 2FA.
 - Lighthouse (móvil, 5 pasadas, mediana del 2026-12-23, tras desactivar el CSS crítico
   inline que provocaba CLS en el detalle): rendimiento 0,95 en portada, 0,98 en Noticias,
   0,93 en detalle y 1,00 en Sobre; accesibilidad, buenas prácticas y SEO 1,00 en las cuatro
@@ -478,15 +621,19 @@ Cubierto en M4: Testcontainers, e2e Playwright y auditoría a11y. Ver
   `INVITATION_TTL`, `PUBLISHING_ENABLED`, `PUBLISHING_CHECK_INTERVAL`, `MAIL_FROM`,
   `MAIL_FROM_NAME`, las opcionales de SMTP (`SPRING_MAIL_HOST`, `SPRING_MAIL_PORT`,
   `SPRING_MAIL_USERNAME`, `SPRING_MAIL_PASSWORD`, `SPRING_MAIL_SMTP_AUTH`,
-  `SPRING_MAIL_SMTP_STARTTLS_ENABLE`) y los timeouts (`MAIL_SMTP_CONNECTION_TIMEOUT`,
-  `MAIL_SMTP_TIMEOUT`, `MAIL_SMTP_WRITE_TIMEOUT`). Sin `SPRING_MAIL_HOST` el envío de
-  invitaciones es manual; `PUBLISHING_ENABLED=false` desactiva la publicación automática
-  programada.
+  `SPRING_MAIL_SMTP_STARTTLS_ENABLE`), los timeouts (`MAIL_SMTP_CONNECTION_TIMEOUT`,
+  `MAIL_SMTP_TIMEOUT`, `MAIL_SMTP_WRITE_TIMEOUT`) y las de 2FA (`TOTP_ENCRYPTION_KEY`,
+  `TWO_FACTOR_CHALLENGE_TTL`, `TWO_FACTOR_RECOVERY_CODE_COUNT`). Sin `SPRING_MAIL_HOST` el
+  envío de invitaciones es manual; `PUBLISHING_ENABLED=false` desactiva la publicación
+  automática programada.
 - El compose de desarrollo incluye **Mailpit** (`axllent/mailpit:v1.35.1`; SMTP en
   `mailpit:1025` y `localhost:1025`, UI en `http://localhost:8025`) para capturar los
   correos sin salir a Internet. `.env.example` apunta la API a `mailpit:1025` sin auth ni
   STARTTLS; sin `.env` o con `SPRING_MAIL_HOST=` vacío la entrega sigue siendo manual.
   Mailpit no está en `docker-compose.prod.yml`.
-- `JWT_SECRET` es obligatorio en producción (mínimo 32 bytes). Los perfiles `dev`/`local`
-  y el Compose por defecto usan una clave de desarrollo; nunca reutilices esa clave fuera
-  de tu máquina.
+- `JWT_SECRET` y `TOTP_ENCRYPTION_KEY` son obligatorios en producción (mínimo 32
+  caracteres/bytes); `ops/generate-env.sh` genera ambos con `openssl rand -base64 48`. Los
+  perfiles `dev`/`local` y el Compose de desarrollo usan claves de desarrollo para los dos
+  (`application-dev.yml`, `application-local.yml` y `docker-compose.yml`); nunca reutilices
+  esas claves fuera de tu máquina. `docker-compose.prod.yml` exige `TOTP_ENCRYPTION_KEY` y
+  no arranca sin ella.

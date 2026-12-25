@@ -108,6 +108,12 @@ blastbeast:
     login-window: ${AUTH_LOGIN_WINDOW:PT15M}
     login-max-attempts: ${AUTH_LOGIN_MAX_ATTEMPTS:5}
     login-max-attempts-per-ip: ${AUTH_LOGIN_MAX_ATTEMPTS_PER_IP:20}
+  two-factor:
+    # Sin valor por defecto: en producción debe venir de TOTP_ENCRYPTION_KEY.
+    # Los perfiles dev/local traen una clave de desarrollo.
+    encryption-key: ${TOTP_ENCRYPTION_KEY:}
+    challenge-ttl: ${TWO_FACTOR_CHALLENGE_TTL:PT5M}
+    recovery-code-count: ${TWO_FACTOR_RECOVERY_CODE_COUNT:10}
   bootstrap:
     email: ${ADMIN_EMAIL:}
     password: ${ADMIN_PASSWORD:}

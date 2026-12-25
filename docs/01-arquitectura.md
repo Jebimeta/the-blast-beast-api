@@ -100,6 +100,7 @@ erDiagram
     USERS ||--o{ ARTICLE_REVISIONS : edita
     USERS ||--o{ REFRESH_TOKENS : posee
     USERS ||--o{ USER_INVITATIONS : invita
+    USERS ||--o{ USER_RECOVERY_CODES : recupera
     USERS ||--o{ AUDIT_LOG : actor
     CATEGORIES ||--o{ ARTICLES : clasifica
     ARTICLES }o--|| MEDIA_ASSETS : portada
@@ -115,6 +116,9 @@ erDiagram
         varchar display_name
         varchar role "ADMIN | EDITOR"
         varchar status "ACTIVE | DISABLED"
+        varchar totp_secret "cifrado AES-256-GCM"
+        boolean totp_enabled
+        bigint totp_last_used_step
         timestamptz created_at
     }
     ARTICLES {
@@ -149,6 +153,13 @@ erDiagram
         timestamptz accepted_at
         timestamptz revoked_at
         bigint created_by FK
+        timestamptz created_at
+    }
+    USER_RECOVERY_CODES {
+        bigint id PK
+        bigint user_id FK
+        varchar code_hash "HMAC-SHA256"
+        timestamptz used_at
         timestamptz created_at
     }
     AUDIT_LOG {
@@ -232,8 +243,13 @@ Notas:
   por defecto), un solo uso (`accepted_at`) y revocación (`revoked_at`).
 - `audit_log` conserva la instantánea `actor_name` aunque se borre el usuario
   (`actor_id` nullable, `on delete set null`).
-- El esquema completo son 18 tablas de dominio con migraciones Flyway `V1`–`V6`
-  (`V6__editorial_workflow.sql` añade el flujo editorial, invitaciones y auditoría).
+- 2FA (`V7__two_factor_auth.sql`): `users.totp_secret` (cifrado AES-256-GCM), `totp_enabled`
+  (`false` por defecto), `totp_last_used_step` (anti-replay) y la restricción
+  `chk_users_totp_consistency`; `user_recovery_codes` guarda solo el hash HMAC-SHA256 de los
+  códigos de recuperación con `used_at` para el un solo uso.
+- El esquema completo son 19 tablas de dominio con migraciones Flyway `V1`–`V7`
+  (`V6__editorial_workflow.sql` añade el flujo editorial, invitaciones y auditoría y
+  `V7__two_factor_auth.sql` la autenticación en dos pasos).
 - Imágenes en object storage (Cloudflare R2); la BD solo guarda metadatos.
 
 ### 4.4 API (`/api/v1`)
@@ -271,11 +287,14 @@ de 16 géneros (`ReleaseGenre`), tanto al filtrar como al crear o editar desde e
 
 | Método | Ruta | Auth | Descripción |
 |---|---|---|---|
-| POST | `/auth/login` | — | Access (JSON) + refresh (cookie HttpOnly) |
+| POST | `/auth/login` | — | Access (JSON) + refresh (cookie HttpOnly), o reto 2FA (`LoginResponse`) si la cuenta tiene 2FA |
+| POST | `/auth/login/2fa` | — | Completa el login con `{challengeToken, code}` TOTP o de recuperación y emite la sesión |
 | POST | `/auth/refresh` | cookie | Rota el refresh token |
 | POST | `/auth/logout` | cookie | Revoca |
 | GET | `/auth/me` | autenticado | Perfil actual |
 | POST | `/auth/password` | autenticado | Cambio de contraseña y revocación de sesiones |
+| GET | `/auth/2fa` | autenticado | Estado 2FA (`enabled`, `pendingSetup`, `recoveryCodesRemaining`) |
+| POST | `/auth/2fa/setup`, `/enable`, `/disable`, `/recovery-codes` | autenticado | Alta con QR y clave manual, activación, desactivación y regeneración de códigos de recuperación |
 | GET | `/auth/invitations/{token}` | — | Consulta pública de una invitación vigente |
 | POST | `/auth/invitations/accept` | — | Acepta la invitación, crea el `EDITOR` y devuelve sesión |
 | GET/POST | `/admin/articles…` | ADMIN / EDITOR | Listado y alta; el `EDITOR` solo lista sus propios artículos |
@@ -448,12 +467,15 @@ web/src/app/
   del actor; consulta solo `ADMIN`.
 - CORS cerrado a los orígenes configurados (`CORS_ALLOWED_ORIGINS` o `SITE_BASE_URL`), con credenciales y lista explícita; `*` prohibido.
 - CSRF desactivado: la autenticación viaja en `Authorization` y la cookie de refresco es `HttpOnly` y `SameSite=Lax`, así que no se envía en peticiones cruzadas.
-- Rate limiting en login y en escritura (`bucket4j`).
+- Rate limiting en login y en escritura (`bucket4j`), con buckets por IP y por IP + email y
+  un bucket separado por cuenta (`2fa:<email>`) para los códigos 2FA.
+- **Verificación en dos pasos (2FA) implementada**: TOTP estándar RFC 6238 (SHA1, 6 dígitos,
+  30 s, ventana ±1) compatible con Ente Auth; secreto cifrado con AES-256-GCM y códigos de
+  recuperación HMAC-SHA256 de un solo uso; reto JWT de 5 min con `purpose: "2fa"`; reset por
+  administrador y limpieza con el restablecimiento de emergencia de contraseña.
 - CSP, HSTS, `X-Content-Type-Options`, `Referrer-Policy`.
-- Secretos por entorno; `gitleaks` en CI.
+- Secretos por entorno (`JWT_SECRET`, `TOTP_ENCRYPTION_KEY`); `gitleaks` en CI.
 - Dependabot + GitHub Secret Scanning.
-- **Mejora futura (no implementada):** autenticación en dos pasos (2FA) para los perfiles de
-  redacción y administración.
 
 ---
 
@@ -492,14 +514,11 @@ El runbook completo está en [`06-produccion.md`](./06-produccion.md).
 |---|---|---|---|
 | **M0 Fundaciones** ✅ | Maven+Angular, Docker Compose, Flyway base, OpenAPI, CI, `/actuator/health` | 2–3 días | `docker compose up` deja el entorno listo; CI en verde en el primer push |
 | **M1 Lectura** ✅ | Entidades, migraciones, endpoints públicos, home/listado/detalle/búsqueda, seed | 2 semanas | Contenido de ejemplo navegable con datos reales y filtros |
-| **M2 Redacción** ✅ | Auth con roles, invitaciones de redactor, flujo borrador → revisión → publicado con programación, previsualización, auditoría y resumen editorial, CRUD, editor Markdown, portada por artículo, revisiones | 2 semanas | Publicar un artículo con su portada sin tocar la BD; un redactor solo redacta sus borradores y los envía a revisión |
+| **M2 Redacción** ✅ | Auth con roles, verificación en dos pasos (2FA TOTP) compatible con Ente Auth, invitaciones de redactor, flujo borrador → revisión → publicado con programación, previsualización, auditoría y resumen editorial, CRUD, editor Markdown, portada por artículo, revisiones | 2 semanas | Publicar un artículo con su portada sin tocar la BD; un redactor solo redacta sus borradores y los envía a revisión |
 | **M3 SEO** ✅ | Sitemap, robots, RSS global, JSON-LD, prerender selectivo, 404/410 ya en M1 | 1 semana | Rich Results válidos; sitemap enviado a Search Console |
 | **M4 Calidad** ✅ | Testcontainers, cobertura, e2e Playwright, a11y AA, Lighthouse | 1 semana | Cobertura de servicios > 70 %, Lighthouse ≥ 90/95, 0 violaciones axe |
 | **M5 Producción** | VPS, dominio, TLS, backups, monitorización, RGPD | 1 semana | Infraestructura implementada y validada; falta el despliegue real con VPS/dominio y backup restaurado en producción |
-| **M6 Crecimiento** | Newsletter doble opt-in, más roles, comentarios, relacionadas, 2FA | según demanda | — |
-
-Mejora futura de seguridad (no implementada): 2FA para los perfiles de redacción y
-administración.
+| **M6 Crecimiento** | Newsletter doble opt-in, más roles, comentarios, relacionadas | según demanda | — |
 
 Total MVP: **~250–350 h**.
 

@@ -33,6 +33,9 @@ class PasswordResetServiceTest {
     @Mock
     private PasswordEncoder passwordEncoder;
 
+    @Mock
+    private TwoFactorService twoFactorService;
+
     private PasswordResetService passwordResetService;
 
     private User user;
@@ -40,7 +43,7 @@ class PasswordResetServiceTest {
     @BeforeEach
     void setUp() {
         passwordResetService = new PasswordResetService(
-                userRepository, refreshTokenRepository, passwordEncoder);
+                userRepository, refreshTokenRepository, passwordEncoder, twoFactorService);
 
         user = new User();
         user.setId(9L);
@@ -62,6 +65,7 @@ class PasswordResetServiceTest {
 
         assertThat(reset).isTrue();
         assertThat(user.getPasswordHash()).isEqualTo("hash-nuevo");
+        verify(twoFactorService).clear(user);
         verify(userRepository).save(user);
         verify(refreshTokenRepository).revokeAllByUserId(user.getId());
     }
@@ -75,6 +79,7 @@ class PasswordResetServiceTest {
         boolean reset = passwordResetService.reset("nadie@theblastbeast.com", "NuevaClave2026!");
 
         assertThat(reset).isFalse();
+        verify(twoFactorService, never()).clear(any());
         verify(userRepository, never()).save(any());
         verify(refreshTokenRepository, never()).revokeAllByUserId(any());
     }

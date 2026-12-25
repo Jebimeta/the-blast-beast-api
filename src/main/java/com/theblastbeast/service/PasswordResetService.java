@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
  * Restablecimiento de contraseña sin correo, para cuando el administrador no
  * puede entrar al panel. Se usa desde el perfil {@code reset-password} y el
  * script {@code ops/reset-admin-password.sh}; nunca se expone por HTTP.
+ * También limpia la verificación en dos pasos como mecanismo de emergencia.
  */
 @Slf4j
 @Service
@@ -23,6 +24,7 @@ public class PasswordResetService {
     private final UserRepository userRepository;
     private final RefreshTokenRepository refreshTokenRepository;
     private final PasswordEncoder passwordEncoder;
+    private final TwoFactorService twoFactorService;
 
     @Transactional
     public boolean reset(String email, String rawPassword) {
@@ -45,6 +47,7 @@ public class PasswordResetService {
     }
 
     private boolean resetUser(User user, String rawPassword) {
+        twoFactorService.clear(user);
         user.setPasswordHash(passwordEncoder.encode(rawPassword));
         userRepository.save(user);
         int revoked = refreshTokenRepository.revokeAllByUserId(user.getId());

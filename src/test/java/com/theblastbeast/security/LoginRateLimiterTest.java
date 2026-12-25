@@ -99,6 +99,64 @@ class LoginRateLimiterTest {
                 .doesNotThrowAnyException();
     }
 
+    @Test
+    @DisplayName("bloquea la cuenta tras superar el máximo de fallos de 2FA")
+    void bloqueaDosFactores() {
+        limiter.recordTwoFactorFailure("redaccion@theblastbeast.com");
+        limiter.recordTwoFactorFailure("redaccion@theblastbeast.com");
+
+        assertThatThrownBy(() -> limiter.checkTwoFactor("redaccion@theblastbeast.com"))
+                .isInstanceOfSatisfying(RateLimitException.class, exception -> {
+                    assertThat(exception.getErrorCode().getCode()).isEqualTo("AUTH-009");
+                    assertThat(exception.getRetryAfterSeconds()).isEqualTo(60);
+                });
+        assertThatCode(() -> limiter.checkTwoFactor("otra@theblastbeast.com"))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("el paso 1 correcto no limpia los fallos del bucket de 2FA")
+    void pasoUnoNoLimpiaDosFactores() {
+        limiter.recordTwoFactorFailure("redaccion@theblastbeast.com");
+        limiter.recordTwoFactorFailure("redaccion@theblastbeast.com");
+
+        limiter.reset("1.2.3.4", "redaccion@theblastbeast.com");
+
+        assertThatThrownBy(() -> limiter.checkTwoFactor("redaccion@theblastbeast.com"))
+                .isInstanceOf(RateLimitException.class);
+    }
+
+    @Test
+    @DisplayName("completar 2FA limpia el bucket de 2FA y clear() lo vacía todo")
+    void resetDosFactoresYClear() {
+        limiter.recordTwoFactorFailure("redaccion@theblastbeast.com");
+        limiter.recordTwoFactorFailure("redaccion@theblastbeast.com");
+
+        limiter.resetTwoFactor("redaccion@theblastbeast.com");
+        assertThatCode(() -> limiter.checkTwoFactor("redaccion@theblastbeast.com"))
+                .doesNotThrowAnyException();
+
+        limiter.recordTwoFactorFailure("redaccion@theblastbeast.com");
+        limiter.recordTwoFactorFailure("redaccion@theblastbeast.com");
+        limiter.clear();
+        assertThatCode(() -> limiter.checkTwoFactor("redaccion@theblastbeast.com"))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("el bucket de 2FA vuelve a permitir cuando caduca la ventana")
+    void dosFactoresSeDesbloqueaAlPasarLaVentana() {
+        limiter.recordTwoFactorFailure("redaccion@theblastbeast.com");
+        limiter.recordTwoFactorFailure("redaccion@theblastbeast.com");
+        assertThatThrownBy(() -> limiter.checkTwoFactor("redaccion@theblastbeast.com"))
+                .isInstanceOf(RateLimitException.class);
+
+        clock.advance(Duration.ofSeconds(61));
+
+        assertThatCode(() -> limiter.checkTwoFactor("redaccion@theblastbeast.com"))
+                .doesNotThrowAnyException();
+    }
+
     private static final class MutableClock extends Clock {
 
         private Instant instant;

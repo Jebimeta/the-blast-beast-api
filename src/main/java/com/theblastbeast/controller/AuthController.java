@@ -7,14 +7,25 @@ import com.theblastbeast.domain.vo.ChangePasswordRequest;
 import com.theblastbeast.domain.vo.InvitationAcceptRequest;
 import com.theblastbeast.domain.vo.InvitationInfo;
 import com.theblastbeast.domain.vo.LoginRequest;
+import com.theblastbeast.domain.vo.LoginResponse;
+import com.theblastbeast.domain.vo.TwoFactorCodeRequest;
+import com.theblastbeast.domain.vo.TwoFactorConfirmRequest;
+import com.theblastbeast.domain.vo.TwoFactorLoginRequest;
+import com.theblastbeast.domain.vo.TwoFactorRecoveryCodesResponse;
+import com.theblastbeast.domain.vo.TwoFactorSetupRequest;
+import com.theblastbeast.domain.vo.TwoFactorSetupResponse;
+import com.theblastbeast.domain.vo.TwoFactorStatus;
 import com.theblastbeast.exception.BusinessException;
 import com.theblastbeast.exception.ErrorCode;
 import com.theblastbeast.security.AuthCookieService;
+import com.theblastbeast.security.JwtService;
 import com.theblastbeast.security.LoginRateLimiter;
 import com.theblastbeast.security.UserPrincipal;
 import com.theblastbeast.service.AuthenticationService;
 import com.theblastbeast.service.AuthenticationService.AuthSession;
+import com.theblastbeast.service.AuthenticationService.LoginResult;
 import com.theblastbeast.service.InvitationService;
+import com.theblastbeast.service.TwoFactorService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
@@ -32,25 +43,60 @@ public class AuthController implements AuthApiDelegate {
 
     private final AuthenticationService authenticationService;
     private final InvitationService invitationService;
+    private final TwoFactorService twoFactorService;
     private final AuthCookieService authCookieService;
     private final LoginRateLimiter loginRateLimiter;
 
     @Override
-    public ResponseEntity<AuthResponse> login(LoginRequest loginRequest) {
+    public ResponseEntity<LoginResponse> login(LoginRequest loginRequest) {
         String clientIp = clientIp();
         loginRateLimiter.check(clientIp, loginRequest.getEmail());
         log.debug("INIT - AuthController -> login() - email={}", loginRequest.getEmail());
         try {
-            AuthSession session = authenticationService.login(
+            LoginResult result = authenticationService.login(
                     loginRequest.getEmail(), loginRequest.getPassword());
+            // El paso 1 correcto limpia los fallos de contraseña, pero no el
+            // bucket de 2FA: ese solo se limpia al completar el segundo paso.
             loginRateLimiter.reset(clientIp, loginRequest.getEmail());
+            if (result.isTwoFactorRequired()) {
+                LoginResponse response = new LoginResponse();
+                response.setTwoFactorRequired(true);
+                response.setChallengeToken(result.challengeToken());
+                response.setChallengeExpiresIn((int) result.challengeExpiresIn());
+                log.debug("END - AuthController -> login() - 2FA requerido");
+                return ResponseEntity.ok(response);
+            }
+            AuthSession session = result.session();
             authCookieService.writeRefreshToken(session.refreshToken());
             log.debug("END - AuthController -> login() - user={}", session.user().getId());
-            return ResponseEntity.ok(toResponse(session));
+            return ResponseEntity.ok(toLoginResponse(session));
         } catch (BusinessException exception) {
             if (exception.getErrorCode() == ErrorCode.INVALID_CREDENTIALS
                     || exception.getErrorCode() == ErrorCode.USER_DISABLED) {
                 loginRateLimiter.recordFailure(clientIp, loginRequest.getEmail());
+            }
+            throw exception;
+        }
+    }
+
+    @Override
+    public ResponseEntity<AuthResponse> loginTwoFactor(TwoFactorLoginRequest twoFactorLoginRequest) {
+        String clientIp = clientIp();
+        JwtService.TwoFactorChallenge challenge = authenticationService
+                .parseTwoFactorChallenge(twoFactorLoginRequest.getChallengeToken());
+        loginRateLimiter.checkTwoFactor(challenge.email());
+        log.debug("INIT - AuthController -> loginTwoFactor() - user={}", challenge.userId());
+        try {
+            AuthSession session = authenticationService.loginTwoFactor(
+                    twoFactorLoginRequest.getChallengeToken(), twoFactorLoginRequest.getCode());
+            loginRateLimiter.resetTwoFactor(challenge.email());
+            loginRateLimiter.reset(clientIp, challenge.email());
+            authCookieService.writeRefreshToken(session.refreshToken());
+            log.debug("END - AuthController -> loginTwoFactor() - user={}", session.user().getId());
+            return ResponseEntity.ok(toResponse(session));
+        } catch (BusinessException exception) {
+            if (exception.getErrorCode() == ErrorCode.TWO_FACTOR_CODE_INVALID) {
+                loginRateLimiter.recordTwoFactorFailure(challenge.email());
             }
             throw exception;
         }
@@ -114,6 +160,50 @@ public class AuthController implements AuthApiDelegate {
         return ResponseEntity.noContent().build();
     }
 
+    @Override
+    public ResponseEntity<TwoFactorStatus> getTwoFactorStatus() {
+        return ResponseEntity.ok(twoFactorService.status(currentPrincipal()));
+    }
+
+    @Override
+    public ResponseEntity<TwoFactorSetupResponse> setupTwoFactor(TwoFactorSetupRequest twoFactorSetupRequest) {
+        log.debug("INIT - AuthController -> setupTwoFactor()");
+        TwoFactorSetupResponse response = twoFactorService.setup(
+                currentPrincipal(), twoFactorSetupRequest.getPassword());
+        log.debug("END - AuthController -> setupTwoFactor()");
+        return ResponseEntity.ok(response);
+    }
+
+    @Override
+    public ResponseEntity<TwoFactorRecoveryCodesResponse> enableTwoFactor(
+            TwoFactorCodeRequest twoFactorCodeRequest) {
+        log.debug("INIT - AuthController -> enableTwoFactor()");
+        TwoFactorRecoveryCodesResponse response = twoFactorService.enable(
+                currentPrincipal(), twoFactorCodeRequest.getCode());
+        log.debug("END - AuthController -> enableTwoFactor()");
+        return ResponseEntity.ok(response);
+    }
+
+    @Override
+    public ResponseEntity<Void> disableTwoFactor(TwoFactorConfirmRequest twoFactorConfirmRequest) {
+        log.debug("INIT - AuthController -> disableTwoFactor()");
+        twoFactorService.disable(currentPrincipal(),
+                twoFactorConfirmRequest.getPassword(), twoFactorConfirmRequest.getCode());
+        log.debug("END - AuthController -> disableTwoFactor()");
+        return ResponseEntity.noContent().build();
+    }
+
+    @Override
+    public ResponseEntity<TwoFactorRecoveryCodesResponse> regenerateTwoFactorRecoveryCodes(
+            TwoFactorConfirmRequest twoFactorConfirmRequest) {
+        log.debug("INIT - AuthController -> regenerateTwoFactorRecoveryCodes()");
+        TwoFactorRecoveryCodesResponse response = twoFactorService.regenerateRecoveryCodes(
+                currentPrincipal(),
+                twoFactorConfirmRequest.getPassword(), twoFactorConfirmRequest.getCode());
+        log.debug("END - AuthController -> regenerateTwoFactorRecoveryCodes()");
+        return ResponseEntity.ok(response);
+    }
+
     private UserPrincipal currentPrincipal() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         if (authentication == null || !(authentication.getPrincipal() instanceof UserPrincipal principal)) {
@@ -150,6 +240,17 @@ public class AuthController implements AuthApiDelegate {
         response.setUser(authenticationService.currentUser(
                 new UserPrincipal(session.user().getId(), session.user().getEmail(),
                         session.user().getDisplayName(), session.user().getRole())));
+        return response;
+    }
+
+    private LoginResponse toLoginResponse(AuthSession session) {
+        AuthResponse auth = toResponse(session);
+        LoginResponse response = new LoginResponse();
+        response.setTwoFactorRequired(false);
+        response.setAccessToken(auth.getAccessToken());
+        response.setTokenType(auth.getTokenType());
+        response.setExpiresIn(auth.getExpiresIn());
+        response.setUser(auth.getUser());
         return response;
     }
 }

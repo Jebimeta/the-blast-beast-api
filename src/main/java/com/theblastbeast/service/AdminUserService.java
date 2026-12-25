@@ -52,6 +52,7 @@ public class AdminUserService {
     private final PasswordEncoder passwordEncoder;
     private final CurrentUserProvider currentUserProvider;
     private final AuditService auditService;
+    private final TwoFactorService twoFactorService;
 
     @Transactional(readOnly = true)
     public AdminUserPage list(Integer page, Integer size, String q, AdminRole role,
@@ -131,6 +132,21 @@ public class AdminUserService {
     }
 
     @Transactional
+    public void resetTwoFactor(Long id) {
+        log.debug("INIT - AdminUserService -> resetTwoFactor() - id={}", id);
+        User user = find(id);
+        if (id.equals(currentUserProvider.id())) {
+            throw new BusinessException(ErrorCode.USER_SELF_ACTION,
+                    "No puedes restablecer tu propia verificación en dos pasos");
+        }
+        twoFactorService.clear(user);
+        userRepository.saveAndFlush(user);
+        auditService.recordCurrent("user.two-factor.reset", "user", id,
+                "Verificación en dos pasos restablecida para " + user.getEmail());
+        log.info("END - AdminUserService -> resetTwoFactor() - id={}", id);
+    }
+
+    @Transactional
     public void delete(Long id) {
         log.debug("INIT - AdminUserService -> delete() - id={}", id);
         User user = find(id);
@@ -196,6 +212,7 @@ public class AdminUserService {
         response.setDisplayName(user.getDisplayName());
         response.setRole(AdminRole.valueOf(user.getRole().name()));
         response.setStatus(AdminUserStatus.valueOf(user.getStatus().name()));
+        response.setTwoFactorEnabled(user.isTotpEnabled());
         response.setCreatedAt(user.getCreatedAt());
         response.setUpdatedAt(user.getUpdatedAt());
         return response;

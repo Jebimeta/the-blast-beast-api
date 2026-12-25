@@ -1,11 +1,11 @@
 # M5 - Producción: VPS, TLS, backups, monitorización y RGPD
 
-> Estado: infraestructura implementada y validada en local (actualizado el 2026-12-23 con
-> la migración `V6`, las invitaciones por email con SMTP opcional y HTML + texto, Mailpit
-> local y la publicación programada). El despliegue real y el envío real de correo quedan
-> pendientes de VPS, dominio/DNS, acceso SSH, proveedor SMTP con credenciales y datos
-> legales del titular. Este documento describe lo que hay construido y cómo operarlo, no un
-> entorno ya publicado.
+> Estado: infraestructura implementada y validada en local (actualizado el 2026-12-25 con
+> la migración `V7` de autenticación en dos pasos TOTP, la migración `V6`, las invitaciones
+> por email con SMTP opcional y HTML + texto, Mailpit local y la publicación programada). El
+> despliegue real y el envío real de correo quedan pendientes de VPS, dominio/DNS, acceso
+> SSH, proveedor SMTP con credenciales y datos legales del titular. Este documento describe
+> lo que hay construido y cómo operarlo, no un entorno ya publicado.
 
 ## Alcance
 
@@ -24,6 +24,7 @@ monitorización con alertas, hardening del servidor y despliegue continuo por SS
 | Hardening | `ops/bootstrap-vps.sh` + UFW/fail2ban/SSH | documentado y validado por ShellCheck |
 | CD | `.github/workflows/deploy.yml` + `ops/deploy.sh` | validación en CI; deploy manual |
 | Correo saliente | Invitación HTML + texto por SMTP opcional; Mailpit en desarrollo | E2E local con Mailpit; envío real pendiente de proveedor y dominio |
+| 2FA | TOTP RFC 6238 (compatible con Ente Auth) cifrado con AES-256-GCM, códigos de recuperación HMAC-SHA256, reto JWT de 5 min y reset por administrador | `TwoFactorIT` (10 ITs) y `docker compose config` |
 | RGPD/LSSI | página de privacidad actualizada + checklist | pendiente de datos del titular |
 
 Fuera de M5: newsletter pública, comentarios, CDN obligatoria y Search Console. La
@@ -172,11 +173,17 @@ catálogo al crear o editar desde `/admin/radar`.
 
 `V6__editorial_workflow.sql` (sección 6) añade el estado `IN_REVIEW` y las columnas
 `submitted_at`, `scheduled_at`, `preview_token_hash` y `preview_created_at` a `articles`, y
-crea las tablas `user_invitations` y `audit_log`. Con ella el esquema queda en 18 tablas de
-dominio (`V1`–`V6`). No requiere datos previos: los artículos existentes conservan su estado
-y las invitaciones y la auditoría empiezan vacías. La publicación programada se activa por
-defecto (`PUBLISHING_ENABLED=true`) y revisa vencimientos cada minuto
-(`PUBLISHING_CHECK_INTERVAL=PT1M`); no necesita ningún dato inicial adicional.
+crea las tablas `user_invitations` y `audit_log`. No requiere datos previos: los artículos
+existentes conservan su estado y las invitaciones y la auditoría empiezan vacías. La
+publicación programada se activa por defecto (`PUBLISHING_ENABLED=true`) y revisa
+vencimientos cada minuto (`PUBLISHING_CHECK_INTERVAL=PT1M`); no necesita ningún dato inicial
+adicional.
+
+`V7__two_factor_auth.sql` añade la autenticación en dos pasos: columnas `totp_secret`,
+`totp_enabled` (por defecto `false`), `totp_last_used_step` y la restricción
+`chk_users_totp_consistency` en `users`, y la tabla `user_recovery_codes`. Con ella el
+esquema queda en 19 tablas de dominio (`V1`–`V7`). No requiere datos previos: las cuentas
+existentes arrancan sin 2FA y pueden activarla desde `/admin/cuenta`.
 
 ## Secretos y configuración
 
@@ -194,7 +201,10 @@ secretos reales.
 | `DB_NAME`, `DB_USER`, `DB_PASSWORD` | sí | PostgreSQL interno |
 | `JWT_SECRET` | sí | Mínimo 32 bytes; rotarlo invalida sesiones |
 | `AUTH_COOKIE_SECURE` | sí | `true` en producción |
-| `AUTH_LOGIN_WINDOW`, `AUTH_LOGIN_MAX_ATTEMPTS`, `AUTH_LOGIN_MAX_ATTEMPTS_PER_IP` | no | Ventana y límites de fallos de login; 15 min, 5 y 20 por defecto |
+| `AUTH_LOGIN_WINDOW`, `AUTH_LOGIN_MAX_ATTEMPTS`, `AUTH_LOGIN_MAX_ATTEMPTS_PER_IP` | no | Ventana y límites de fallos de login (también para los códigos 2FA, con el bucket por cuenta `2fa:<email>`); 15 min, 5 y 20 por defecto |
+| `TOTP_ENCRYPTION_KEY` | sí | Clave (mínimo 32 caracteres) para cifrar secretos TOTP (AES-256-GCM) y hashear códigos de recuperación (HMAC-SHA256); la genera `ops/generate-env.sh`; rotarla invalida los secretos 2FA existentes |
+| `TWO_FACTOR_CHALLENGE_TTL` | no | Validez del reto JWT entre contraseña y código 2FA; `PT5M` por defecto |
+| `TWO_FACTOR_RECOVERY_CODE_COUNT` | no | Número de códigos de recuperación por cuenta; `10` por defecto (entre 4 y 20) |
 | `STORAGE_PUBLIC_BASE_URL` | sí | `https://<dominio>/media` |
 | `PRESS_CONTACTS_CSV_PATH` | no | Ruta del CSV dentro del contenedor; por defecto `/app/docs/contactos-prensa-e-imagenes.csv` |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | no | Bootstrap del primer ADMIN si no hay usuarios |
@@ -225,6 +235,11 @@ CORS:
 Rotación:
 
 - **JWT_SECRET:** cambia el valor y reinicia la API; todas las sesiones quedan invalidadas.
+- **TOTP_ENCRYPTION_KEY:** si se rota o se pierde, los secretos TOTP cifrados con la clave
+  anterior dejan de ser legibles. Cambia el valor en `.env.prod`, recrea la API y restablece
+  2FA a las cuentas afectadas desde `/admin/redactores` (con otro administrador) o con
+  `./ops/reset-admin-password.sh`; después cada cuenta vuelve a darla de alta en
+  `/admin/cuenta`.
 - **Contraseña de base de datos:** cámbiala en PostgreSQL y en `.env.prod`, y recrea los
   contenedores. No basta con reiniciar la API.
 - **ADMIN_PASSWORD:** solo se usa en el bootstrap inicial. Cámbiala en `/admin/cuenta`
@@ -320,19 +335,63 @@ cambiando host, puerto y credenciales.
 verificado y credenciales; no hay secretos SMTP en el repositorio. En local el circuito está
 validado con Mailpit.
 
+### Verificación en dos pasos (2FA)
+
+- **Estándar y compatibilidad:** TOTP RFC 6238 (HMAC-SHA1, 6 dígitos, periodo de 30 s,
+  ventana de ±1 paso) en URI `otpauth://` con emisor `The Blast Beast`; funciona con Ente
+  Auth y cualquier aplicación TOTP. Cada perfil `ADMIN` o `EDITOR` la activa desde
+  `/admin/cuenta`: confirma su contraseña, escanea el QR o introduce la clave manual y valida
+  un código antes de activarla. Al activar recibe una sola vez los códigos de recuperación
+  (`XXXXX-XXXXX`, 10 por defecto) que debe guardar fuera del servidor.
+- **Cifrado y clave:** `users.totp_secret` se guarda cifrado con AES-256-GCM y los códigos
+  de recuperación como HMAC-SHA256 en `user_recovery_codes`; ambos derivan de
+  `TOTP_ENCRYPTION_KEY`. `TWO_FACTOR_CHALLENGE_TTL` (`PT5M`) fija la validez del reto y
+  `TWO_FACTOR_RECOVERY_CODE_COUNT` (`10`, entre 4 y 20) el número de códigos. La clave es
+  obligatoria en producción (`docker-compose.prod.yml` usa
+  `${TOTP_ENCRYPTION_KEY:?...}`), mínimo 32 caracteres, y la genera `ops/generate-env.sh`
+  con `openssl rand -base64 48`. Si se pierde o se rota, los secretos cifrados con la clave
+  anterior quedan ilegibles y hay que restablecer 2FA a las cuentas afectadas.
+- **Login en dos pasos:** con 2FA activa, `POST /api/v1/auth/login` responde
+  `twoFactorRequired: true` con un `challengeToken` de 5 minutos (`purpose: "2fa"`, que no
+  vale como access token) y sin cookie de sesión; `POST /api/v1/auth/login/2fa` valida el
+  reto y un código TOTP o de recuperación de un solo uso. Un TOTP reutilizado o de un paso
+  ya consumido se rechaza (`users.totp_last_used_step`), y el código de recuperación queda
+  marcado como usado.
+- **Fuerza bruta:** el paso 2 tiene un límite propio en memoria por cuenta (`2fa:<email>`,
+  independiente de la IP) con la misma ventana y máximo que el login (`AUTH_LOGIN_WINDOW`,
+  `AUTH_LOGIN_MAX_ATTEMPTS`). Un acierto de contraseña no lo reinicia; solo se limpia al
+  completar 2FA. Al superarlo responde `429 AUTH-009` con `Retry-After`. Al ser memoria por
+  instancia, un reinicio de la API lo reinicia.
+- **Olvido, reset y emergencia:** un administrador puede restablecer la 2FA de otro perfil
+  desde `/admin/redactores` o con `POST /api/v1/admin/users/{id}/two-factor/reset` (`204`,
+  idempotente, auditado como `user.two-factor.reset`, sin cambiar la contraseña ni revocar
+  sesiones y nunca sobre el propio perfil). Si se pierde el acceso de un administrador,
+  `./ops/reset-admin-password.sh [email]` restablece la contraseña y además limpia 2FA y
+  códigos antes de guardar la nueva contraseña. La cuenta vuelve a entrar sin 2FA y puede
+  darla de alta de nuevo en `/admin/cuenta`.
+- **Auditoría:** `two-factor.enable`, `two-factor.disable`, `two-factor.recovery_codes` y
+  `user.two-factor.reset` quedan en `audit_log` (visibles en `/admin/auditoria`); el secreto
+  y los códigos en claro no se guardan ni se auditan.
+- **Alcance:** la 2FA es opcional por cuenta; el admin de bootstrap y el del seed arrancan
+  sin 2FA. Activarla en una cuenta no afecta a las demás.
+
 ### Cambio y restablecimiento de contraseña
 
 - El administrador puede cambiar su contraseña en `/admin/cuenta`. Se exige la actual, la
-  nueva debe tener al menos 12 caracteres y se revocan todos los refrescos.
+  nueva debe tener al menos 12 caracteres y se revocan todos los refrescos. En la misma
+  página se gestiona la verificación en dos pasos (alta, códigos de recuperación,
+  regeneración y desactivación).
 - Si un administrador no puede entrar, `./ops/reset-admin-password.sh [email]` pide la nueva
   contraseña por consola y ejecuta la API con el perfil `reset-password`. No envía correo, no
   abre el puerto HTTP y termina al acabar. Requiere `.env.prod` y el stack desplegado.
+  Además de la contraseña, limpia la 2FA y los códigos de recuperación del perfil
+  (`PasswordResetService` llama a `twoFactorService.clear`).
 - Un administrador puede restablecer la contraseña de un redactor desde `/admin/redactores`
-  (revoca sus sesiones) sin pasar por correo.
-- El login limita los fallos por IP y por IP + email. Al superar el límite responde `429`
-  con `Retry-After`; el límite se guarda en memoria y se reinicia al reiniciar la API.
-- **Mejora futura (no implementada):** 2FA para los perfiles de redacción y administración.
-  Queda como siguiente paso de seguridad, fuera de esta entrega.
+  (revoca sus sesiones) sin pasar por correo, y restablecer por separado su 2FA sin cambiar
+  la contraseña ni revocar sesiones.
+- El login limita los fallos por IP y por IP + email, y los códigos 2FA tienen su propio
+  bucket por cuenta (`2fa:<email>`). Al superar el límite responde `429` con `Retry-After`;
+  los límites se guardan en memoria y se reinician al reiniciar la API.
 
 La clave privada de age **no va al servidor**. Se guarda en el equipo del operador o en
 un gestor de secretos; sin ella los backups cifrados no se pueden restaurar.
@@ -505,8 +564,10 @@ Principios ya aplicados:
   sesión del personal. No requiere banner de consentimiento para lectores.
 - **Conservación:** logs técnicos rotados; backups 14 días; datos editoriales mientras
   el medio esté activo.
-- **Seguridad:** TLS, contraseñas con BCrypt, JWT corto + refresco rotado, backups
-  cifrables, acceso al servidor por clave y principio de mínimo privilegio.
+- **Seguridad:** TLS, contraseñas con BCrypt, JWT corto + refresco rotado, verificación en
+  dos pasos (TOTP) opcional por cuenta con secretos cifrados y códigos de recuperación
+  hasheados, backups cifrables, acceso al servidor por clave y principio de mínimo
+  privilegio.
 
 Pendiente de datos del titular antes de publicar:
 
@@ -571,6 +632,12 @@ docker compose --env-file .env.prod -f docker-compose.prod.yml logs -f --tail=20
 # Desplegar un par concreto o volver al último par correcto
 ./ops/deploy.sh <sha-api> <sha-web>
 ./ops/deploy.sh --rollback
+
+# Restablecer la contraseña de un administrador (limpia también su 2FA)
+./ops/reset-admin-password.sh [email]
+
+# Restablecer la 2FA de un perfil: desde /admin/redactores o con
+# POST /api/v1/admin/users/{id}/two-factor/reset (sesión de otro administrador)
 
 # Healthcheck y timers
 ./ops/healthcheck.sh
